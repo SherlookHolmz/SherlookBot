@@ -12,6 +12,25 @@ if (is_file('/opt/sherlock-source.zip')) {
 
 if (!in_array($from_id, $admin_ids))
     return;
+
+function sherlockPanelSaleAdminMenu(): array
+{
+    $enabled = config_get('shop', 'panel_sale_enabled', '0') === '1';
+    $monthlyGb = (int) config_get('shop', 'panel_sale_monthly_gb_rate', '1900');
+    $monthlyDay = (int) config_get('shop', 'panel_sale_monthly_day_rate', '890');
+    $hourlyGb = (int) config_get('shop', 'panel_sale_hourly_gb_rate', '3800');
+    $hourlyHour = (int) config_get('shop', 'panel_sale_hourly_rate', '75');
+    $text = "فروش پنل PasarGuard: " . ($enabled ? 'فعال' : 'غیرفعال')
+        . "\nماهانه: هر گیگ " . number_format($monthlyGb) . " تومان، هر روز " . number_format($monthlyDay) . " تومان"
+        . "\nساعتی: هر گیگ " . number_format($hourlyGb) . " تومان، هر ساعت " . number_format($hourlyHour) . " تومان";
+    $keyboard = json_encode(['inline_keyboard' => [
+        [['text' => $enabled ? 'غیرفعال‌کردن فروش پنل' : 'فعال‌کردن فروش پنل', 'callback_data' => 'panel_sale_toggle']],
+        [['text' => 'تغییر گیگ ماهانه', 'callback_data' => 'panel_sale_rate_monthly_gb'], ['text' => 'تغییر روز ماهانه', 'callback_data' => 'panel_sale_rate_monthly_day']],
+        [['text' => 'تغییر گیگ ساعتی', 'callback_data' => 'panel_sale_rate_hourly_gb'], ['text' => 'تغییر ساعت ساعتی', 'callback_data' => 'panel_sale_rate_hourly_hour']],
+    ]], JSON_UNESCAPED_UNICODE);
+    return [$text, $keyboard];
+}
+
 $domainhostsEscaped = htmlspecialchars($domainhosts, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
 $miniAppInstructionText = sprintf($textbotlang['Admin']['webpanel']['miniAppHelp'], $domainhostsEscaped);
@@ -3531,9 +3550,43 @@ elseif ($datain == "systemsms") {
                 ['text' => $statusbackremovetext, 'callback_data' => "editshops-removeservicebackbtn-" . $statusremoveserveice],
                 ['text' => $textbotlang['keyboard']['refundBtn'], 'callback_data' => "removeservicebackbtn"],
             ],
+            [['text' => 'فروش پنل PasarGuard', 'callback_data' => 'panel_sale_settings']],
         ]
     ]);
     sendmessage($from_id, $textbotlang['Admin']['Status']['botTitle'], $Bot_Status, 'HTML');
+} elseif ($datain === 'panel_sale_settings' && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+    [$panelSaleText, $panelSaleKeyboard] = sherlockPanelSaleAdminMenu();
+    sendmessage($from_id, $panelSaleText, $panelSaleKeyboard, 'HTML');
+} elseif ($datain === 'panel_sale_toggle' && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+    $current = config_get('shop', 'panel_sale_enabled', '0') === '1';
+    config_set('shop', 'panel_sale_enabled', $current ? '0' : '1');
+    [$panelSaleText, $panelSaleKeyboard] = sherlockPanelSaleAdminMenu();
+    Editmessagetext($from_id, $message_id, $panelSaleText, $panelSaleKeyboard);
+} elseif (preg_match('/^panel_sale_rate_(monthly_gb|monthly_day|hourly_gb|hourly_hour)$/D', (string) $datain, $panelSaleRateMatch) && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+    $field = $panelSaleRateMatch[1];
+    $labels = ['monthly_gb' => 'ماهانه هر گیگ', 'monthly_day' => 'ماهانه هر روز', 'hourly_gb' => 'ساعتی هر گیگ', 'hourly_hour' => 'ساعتی هر ساعت'];
+    step('panel_sale_rate_' . $field, $from_id);
+    sendmessage($from_id, 'قیمت جدید ' . $labels[$field] . ' را به تومان و به‌صورت عدد صحیح بفرست:', $backadmin, 'HTML');
+} elseif (preg_match('/^panel_sale_rate_(monthly_gb|monthly_day|hourly_gb|hourly_hour)$/D', (string) ($user['step'] ?? ''), $panelSaleRateMatch)) {
+    if (($adminrulecheck['rule'] ?? '') !== 'administrator') {
+        step('home', $from_id);
+        return;
+    }
+    $newRate = trim((string) $text);
+    if (!preg_match('/^[0-9]{1,9}$/D', $newRate) || (int) $newRate < 1) {
+        sendmessage($from_id, 'قیمت باید عدد صحیحی بین ۱ تا ۹۹۹٬۹۹۹٬۹۹۹ تومان باشد.', $backadmin, 'HTML');
+        return;
+    }
+    $settingNames = [
+        'monthly_gb' => 'panel_sale_monthly_gb_rate',
+        'monthly_day' => 'panel_sale_monthly_day_rate',
+        'hourly_gb' => 'panel_sale_hourly_gb_rate',
+        'hourly_hour' => 'panel_sale_hourly_rate',
+    ];
+    config_set('shop', $settingNames[$panelSaleRateMatch[1]], (string) (int) $newRate);
+    step('home', $from_id);
+    [$panelSaleText, $panelSaleKeyboard] = sherlockPanelSaleAdminMenu();
+    sendmessage($from_id, "قیمت ذخیره شد.\n" . $panelSaleText, $panelSaleKeyboard, 'HTML');
 } elseif (preg_match('/^editshops-(.*)-(.*)/', $datain, $dataget)) {
     $type = $dataget[1];
     $value = $dataget[2];
@@ -3703,6 +3756,7 @@ elseif ($datain == "systemsms") {
                 ['text' => $statusbackremovetext, 'callback_data' => "editshops-removeservicebackbtn-" . $statusremoveserveice],
                 ['text' => $textbotlang['keyboard']['refundBtn'], 'callback_data' => "removeservicebackbtn"],
             ],
+            [['text' => 'فروش پنل PasarGuard', 'callback_data' => 'panel_sale_settings']],
         ]
     ]);
     Editmessagetext($from_id, $message_id, $textbotlang['Admin']['Status']['botTitle'], $Bot_Status);
