@@ -4,7 +4,7 @@ SherlookBot is the modified, independently maintained deployment and development
 
 ## Development status
 
-This repository is being prepared from the supplied MirzaBot source archive. The source archive contains 269 files (301 ZIP entries). The baseline has not yet been committed here; this document records the import and verification plan, not a claim that the application is already installed or tested.
+This branch imports the SherlookBot application source snapshot from 2026-12-31 so the code can be reviewed and maintained here. It excludes the live `config.php`, `.env` files, `storage/`, Composer `vendor/`, database contents, and uploaded runtime data. Importing source does not deploy or change the live server.
 
 ## Development and updates
 
@@ -14,6 +14,10 @@ This repository is being prepared from the supplied MirzaBot source archive. The
 - The installer and updater must fetch SherlookBot releases only, never silently pull from the upstream MirzaBot repository.
 - Updates must preserve local configuration, database contents, uploaded assets, and backups. Database migrations must be explicit and backed up before execution.
 - A rollback path must be available before production updates.
+
+## Runtime configuration
+
+Keep `config.php`, `.env`, database contents, logs, backups, and customer data outside Git. The repository `.gitignore` excludes the live `config.php` file. Use a documented example with placeholder values for any future configuration template.
 
 ## Backup and recovery scope
 

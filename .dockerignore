@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+!.env.example
+vendor
+storage/*
+lang/override
+work
+*.zip
+error_log*
+**/error_log*
