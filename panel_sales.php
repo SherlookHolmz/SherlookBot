@@ -213,7 +213,8 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
         step('panel_request_note', $userId);
         return true;
     }
-    if (in_array($step, ['panel_billing', 'panel_groups', 'panel_quota', 'panel_duration', 'panel_username', 'panel_password', 'get_step_payment_panel'], true)
+    if (!preg_match('/^panel_access_(approve|reject)_[a-f0-9]{32}$/D', $callback)
+        && in_array($step, ['panel_billing', 'panel_groups', 'panel_quota', 'panel_duration', 'panel_username', 'panel_password', 'get_step_payment_panel'], true)
         && !sherlockPanelAccessApproved($pdo, $userId)) {
         sendmessage($userId, 'برای ادامه خرید پنل ابتدا باید درخواست دسترسی‌ات تأیید شود.', $keyboard, 'HTML');
         step('home', $userId);
