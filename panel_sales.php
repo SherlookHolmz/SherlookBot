@@ -219,7 +219,7 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
         step('home', $userId);
         return true;
     }
-    if ($step === 'panel_request_note') {
+    if ($step === 'panel_request_note' && $callback === '') {
         $note = trim($text);
         if (mb_strlen($note) < 8 || mb_strlen($note) > 1000) {
             sendmessage($userId, 'توضیحت باید بین ۸ تا ۱۰۰۰ نویسه باشد.', null, 'HTML');
