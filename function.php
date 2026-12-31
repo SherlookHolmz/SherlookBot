@@ -1293,7 +1293,7 @@ function DirectPayment($order_id, $image = 'images.jpg')
         try {
             $groups = json_decode((string) $panelOrder['group_ids'], true);
             if (!is_array($groups) || !$groups) throw new RuntimeException('Panel order has no allowed groups.');
-            $roleId = sherlockPasarGuardCreateBuyerRole('sherlook-' . substr(hash('sha256', $order_id), 0, 20), $groups);
+            $roleId = sherlockPasarGuardBuyerRoleId($groups);
             $admin = sherlockPasarGuardCreateAdmin(
                 $panelOrder['panel_username'],
                 sherlockPanelPasswordDecrypt($panelOrder['encrypted_password']),

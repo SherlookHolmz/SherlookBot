@@ -92,7 +92,7 @@ function sherlockPasarGuardGroups(): array
     return array_values(array_filter($groups, static fn($group) => is_array($group) && isset($group['id'], $group['name'])));
 }
 
-function sherlockPasarGuardCreateBuyerRole(string $name, array $groupIds): int
+function sherlockPasarGuardBuyerRoleId(array $groupIds): int
 {
     $groupIds = array_values(array_unique(array_map('intval', $groupIds)));
     if (!$groupIds) throw new InvalidArgumentException('Choose at least one allowed group.');
@@ -397,6 +397,14 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
     if ($step === 'panel_groups' && $callback === 'panel_groups_done') {
         $draft = sherlockPanelDraftGet($pdo, $userId);
         if (empty($draft['groups'])) { sendmessage($userId, 'حداقل یک گروه انتخاب کن.', null, 'HTML'); return true; }
+        try {
+            sherlockPasarGuardBuyerRoleId((array) $draft['groups']);
+        } catch (Throwable $e) {
+            error_log('Panel sale role mapping is incomplete: ' . $e->getMessage());
+            sendmessage($userId, 'این ترکیب گروه فعلاً برای ساخت پنل آماده نیست؛ مدیر را مطلع کن.', $keyboard, 'HTML');
+            step('home', $userId);
+            return true;
+        }
         sendmessage($userId, 'حجم پنل را به گیگابایت وارد کن (۱ تا ۱۰۰۰۰):', null, 'HTML'); step('panel_quota', $userId); return true;
     }
     if ($step === 'panel_quota') {
