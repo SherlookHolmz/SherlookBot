@@ -127,39 +127,228 @@ function sherlockPanelDraftSave(PDO $pdo, string $userId, array $draft): void
     $q->execute([$userId, json_encode($draft, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
 }
 
+function sherlockPanelAccessApproved(PDO $pdo, string $userId): bool
+{
+    $q = $pdo->prepare("SELECT 1 FROM sherlock_panel_access_requests WHERE user_id = ? AND status = 'approved' ORDER BY decided_at DESC LIMIT 1");
+    $q->execute([$userId]);
+    return (bool) $q->fetchColumn();
+}
+
+function sherlockPanelAccessPending(PDO $pdo, string $userId): bool
+{
+    $q = $pdo->prepare("SELECT 1 FROM sherlock_panel_access_requests WHERE user_id = ? AND status = 'pending' LIMIT 1");
+    $q->execute([$userId]);
+    return (bool) $q->fetchColumn();
+}
+
+function sherlockPanelStartPurchase(PDO $pdo, string $userId, $keyboard): void
+{
+    sherlockPanelDraftSave($pdo, $userId, []);
+    sendmessage($userId, 'نوع اعتبار پنل را انتخاب کن:', json_encode(['inline_keyboard' => [[['text' => 'ساعتی', 'callback_data' => 'panel_bill_hourly'], ['text' => 'ماهانه', 'callback_data' => 'panel_bill_monthly']], [['text' => 'بازگشت', 'callback_data' => 'backuser']]]], JSON_UNESCAPED_UNICODE), 'HTML');
+    step('panel_billing', $userId);
+}
+
+function sherlockPanelAllowedGroups(array $groups): array
+{
+    $allowed = ['ترکیه', 'تانل', 'iranwg'];
+    return array_values(array_filter($groups, static function ($group) use ($allowed): bool {
+        if (!is_array($group) || !isset($group['id'], $group['name'])) return false;
+        return in_array(mb_strtolower(trim((string) $group['name'])), $allowed, true);
+    }));
+}
+
+function sherlockPanelNotifyApprovers(PDO $pdo, string $requestId, string $userId, string $username, string $note): int
+{
+    $admins = $pdo->query("SELECT id_admin FROM admin WHERE rule = 'administrator'")->fetchAll(PDO::FETCH_COLUMN);
+    $markup = json_encode(['inline_keyboard' => [[
+        ['text' => 'تأیید درخواست', 'callback_data' => 'panel_access_approve_' . $requestId],
+        ['text' => 'رد درخواست', 'callback_data' => 'panel_access_reject_' . $requestId],
+    ]]], JSON_UNESCAPED_UNICODE);
+    $text = "درخواست دسترسی خرید پنل\nشناسه تلگرام: <code>" . htmlspecialchars($userId, ENT_QUOTES, 'UTF-8') . '</code>';
+    if ($username !== '') $text .= "\nنام کاربری: @" . htmlspecialchars(ltrim($username, '@'), ENT_QUOTES, 'UTF-8');
+    $text .= "\nتوضیح کاربر:\n<blockquote>" . htmlspecialchars($note, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</blockquote>';
+    $sent = 0;
+    foreach ($admins as $adminId) {
+        try {
+            $response = sendmessage((string) $adminId, $text, $markup, 'HTML');
+            if (is_array($response) && !empty($response['ok'])) $sent++;
+        } catch (Throwable $e) {
+            error_log('Panel access request notification failed: ' . $e->getMessage());
+        }
+    }
+    return $sent;
+}
+
+function sherlockPanelRetryPaidOrder(PDO $pdo, string $userId, $keyboard): bool
+{
+    $q = $pdo->prepare("SELECT o.payment_order_id FROM sherlock_panel_orders o JOIN payment_report p ON p.id_order = o.payment_order_id WHERE o.user_id = ? AND o.status = 'unpaid' AND p.payment_Status = 'paid' ORDER BY o.created_at DESC LIMIT 1");
+    $q->execute([$userId]);
+    $paymentId = $q->fetchColumn();
+    if (!$paymentId) {
+        sendmessage($userId, 'سفارش پرداخت‌شده‌ای برای پیگیری پیدا نشد.', $keyboard, 'HTML');
+        return true;
+    }
+    DirectPayment((string) $paymentId);
+    return true;
+}
+
 function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string $callback, array $user, $keyboard): bool
 {
+    if (isset($GLOBALS['Chat_type']) && $GLOBALS['Chat_type'] !== 'private') return false;
     $step = (string) ($user['step'] ?? 'home');
     if ($callback === 'buy_panel' || $text === 'خرید پنل') {
         if (config_get('shop', 'panel_sale_enabled', '0') !== '1') {
             sendmessage($userId, 'خرید پنل فعلاً فعال نیست.', $keyboard, 'HTML');
             return true;
         }
-        sherlockPanelDraftSave($pdo, $userId, []);
-        sendmessage($userId, 'نوع اعتبار پنل را انتخاب کن:', json_encode(['inline_keyboard' => [[['text' => 'ساعتی', 'callback_data' => 'panel_bill_hourly'], ['text' => 'ماهانه', 'callback_data' => 'panel_bill_monthly']], [['text' => 'بازگشت', 'callback_data' => 'backuser']]]], JSON_UNESCAPED_UNICODE), 'HTML');
-        step('panel_billing', $userId);
+        if (sherlockPanelAccessApproved($pdo, $userId)) {
+            sherlockPanelStartPurchase($pdo, $userId, $keyboard);
+            return true;
+        }
+        if (sherlockPanelAccessPending($pdo, $userId)) {
+            sendmessage($userId, 'درخواست قبلی خرید پنل هنوز در انتظار بررسی است. پس از تصمیم مدیر به تو پیام می‌دهیم.', $keyboard, 'HTML');
+            return true;
+        }
+        sendmessage($userId, 'برای درخواست اجازه خرید پنل، توضیح بده چه استفاده‌ای از پنل داری. این توضیح برای مدیران ارسال می‌شود:', $keyboard, 'HTML');
+        step('panel_request_note', $userId);
         return true;
     }
+    if ($step === 'panel_request_note') {
+        $note = trim($text);
+        if (mb_strlen($note) < 8 || mb_strlen($note) > 1000) {
+            sendmessage($userId, 'توضیحت باید بین ۸ تا ۱۰۰۰ نویسه باشد.', null, 'HTML');
+            return true;
+        }
+        $requestId = bin2hex(random_bytes(16));
+        $stmt = $pdo->prepare("INSERT INTO sherlock_panel_access_requests (id_request,user_id,user_note,status) VALUES (?,?,?,'pending')");
+        $stmt->execute([$requestId, $userId, $note]);
+        $sent = sherlockPanelNotifyApprovers($pdo, $requestId, $userId, (string) ($user['username'] ?? ''), $note);
+        update('user', 'Processing_value_one', $requestId, 'id', $userId);
+        step('panel_request_pending', $userId);
+        sendmessage($userId, $sent > 0 ? 'درخواستت همراه شناسه تلگرامت برای مدیران ارسال شد. بعد از بررسی، نتیجه و توضیح مدیر را همین‌جا می‌گیری.' : 'درخواست ثبت شد، اما پیام به مدیران نرسید. مدیران ربات باید بررسی کنند.', $keyboard, 'HTML');
+        return true;
+    }
+    if (preg_match('/^panel_access_(approve|reject)_([a-f0-9]{32})$/D', $callback, $m)) {
+        $admin = $pdo->prepare("SELECT rule FROM admin WHERE id_admin = ? LIMIT 1");
+        $admin->execute([$userId]);
+        if ($admin->fetchColumn() !== 'administrator') {
+            sendmessage($userId, 'این درخواست فقط توسط مدیر اصلی قابل بررسی است.', null, 'HTML');
+            return true;
+        }
+        $request = $pdo->prepare("SELECT id_request FROM sherlock_panel_access_requests WHERE id_request = ? AND status = 'pending'");
+        $request->execute([$m[2]]);
+        if (!$request->fetchColumn()) {
+            sendmessage($userId, 'این درخواست قبلاً بررسی شده یا پیدا نشد.', null, 'HTML');
+            return true;
+        }
+        update('user', 'Processing_value_one', $m[2], 'id', $userId);
+        update('user', 'Processing_value_two', $m[1], 'id', $userId);
+        step('panel_access_reason', $userId);
+        sendmessage($userId, $m[1] === 'approve' ? 'توضیحی که همراه تأیید برای کاربر فرستاده شود را بنویس:' : 'دلیل رد درخواست را برای کاربر بنویس:', null, 'HTML');
+        return true;
+    }
+    if ($step === 'panel_access_reason') {
+        $admin = $pdo->prepare("SELECT rule FROM admin WHERE id_admin = ? LIMIT 1");
+        $admin->execute([$userId]);
+        $decision = (string) ($user['Processing_value_two'] ?? '');
+        $requestId = (string) ($user['Processing_value_one'] ?? '');
+        $note = trim($text);
+        if ($admin->fetchColumn() !== 'administrator' || !in_array($decision, ['approve', 'reject'], true) || !preg_match('/^[a-f0-9]{32}$/D', $requestId)) {
+            step('home', $userId);
+            return true;
+        }
+        if (mb_strlen($note) < 3 || mb_strlen($note) > 1000) {
+            sendmessage($userId, 'توضیح باید بین ۳ تا ۱۰۰۰ نویسه باشد.', null, 'HTML');
+            return true;
+        }
+        $status = $decision === 'approve' ? 'approved' : 'rejected';
+        $q = $pdo->prepare("UPDATE sherlock_panel_access_requests SET status = ?, admin_id = ?, admin_note = ?, decided_at = NOW() WHERE id_request = ? AND status = 'pending'");
+        $q->execute([$status, $userId, $note, $requestId]);
+        step('home', $userId);
+        if ($q->rowCount() !== 1) {
+            sendmessage($userId, 'این درخواست قبلاً توسط مدیر دیگری بررسی شده است.', null, 'HTML');
+            return true;
+        }
+        $request = $pdo->prepare('SELECT user_id, user_note FROM sherlock_panel_access_requests WHERE id_request = ?');
+        $request->execute([$requestId]);
+        $buyer = $request->fetch(PDO::FETCH_ASSOC);
+        $decisionText = $status === 'approved' ? 'تأیید شد' : 'رد شد';
+        $buyerText = "درخواست خرید پنل $decisionText.\nتوضیح تو: <blockquote>" . htmlspecialchars((string) $buyer['user_note'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</blockquote>\nتوضیح مدیر: <blockquote>" . htmlspecialchars($note, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</blockquote>';
+        if ($status === 'approved') {
+            $markup = json_encode(['inline_keyboard' => [
+                [['text' => 'دریافت سفارش پرداخت‌شده', 'callback_data' => 'panel_retry_paid']],
+                [['text' => 'ادامه خرید پنل', 'callback_data' => 'panel_request_continue']],
+            ]], JSON_UNESCAPED_UNICODE);
+            sendmessage((string) $buyer['user_id'], $buyerText, $markup, 'HTML');
+        } else {
+            sendmessage((string) $buyer['user_id'], $buyerText, $keyboard, 'HTML');
+        }
+        sendmessage($userId, 'تصمیم و توضیحت برای کاربر ارسال شد.', null, 'HTML');
+        return true;
+    }
+    if ($callback === 'panel_request_continue') {
+        if (!sherlockPanelAccessApproved($pdo, $userId)) {
+            sendmessage($userId, 'اجازه خرید پنل برای حسابت ثبت نشده است.', $keyboard, 'HTML');
+            return true;
+        }
+        sherlockPanelStartPurchase($pdo, $userId, $keyboard);
+        return true;
+    }
+    if ($callback === 'panel_retry_paid') {
+        if (!sherlockPanelAccessApproved($pdo, $userId)) {
+            sendmessage($userId, 'اجازه خرید پنل برای حسابت ثبت نشده است.', $keyboard, 'HTML');
+            return true;
+        }
+        return sherlockPanelRetryPaidOrder($pdo, $userId, $keyboard);
+    }
     if ($callback === 'panel_pay_wallet') {
+        if (!sherlockPanelAccessApproved($pdo, $userId)) {
+            sendmessage($userId, 'ابتدا باید درخواست اجازه خرید پنل تأیید شود.', $keyboard, 'HTML');
+            return true;
+        }
         $orderId = (string) ($user['Processing_value_one'] ?? '');
         $q = $pdo->prepare("SELECT * FROM sherlock_panel_orders WHERE id_order = ? AND user_id = ? AND status = 'unpaid'");
         $q->execute([$orderId, $userId]); $order = $q->fetch(PDO::FETCH_ASSOC);
         if (!$order) { sendmessage($userId, 'سفارش پیدا نشد یا منقضی شده؛ دوباره شروع کن.', $keyboard, 'HTML'); step('home', $userId); return true; }
-        $freshUser = select('user', '*', 'id', $userId, 'select');
-        if (!$freshUser || (int) $freshUser['Balance'] < (int) $order['amount']) { sendmessage($userId, 'موجودی کیف پول کافی نیست.', $keyboard, 'HTML'); return true; }
-        if (!deductBalance($freshUser, (int) $order['amount'])) { sendmessage($userId, 'برداشت از کیف پول انجام نشد؛ دوباره تلاش کن.', $keyboard, 'HTML'); return true; }
+        if (!empty($order['payment_order_id'])) {
+            $existingPayment = $pdo->prepare('SELECT payment_Status FROM payment_report WHERE id_order = ? LIMIT 1');
+            $existingPayment->execute([$order['payment_order_id']]);
+            if (strtolower((string) $existingPayment->fetchColumn()) === 'paid') DirectPayment((string) $order['payment_order_id']);
+            else sendmessage($userId, 'این سفارش قبلاً برای پرداخت ثبت شده؛ پرداخت تکراری انجام نشد.', $keyboard, 'HTML');
+            return true;
+        }
         $paymentId = bin2hex(random_bytes(10));
-        // claimPaymentPaid() is the idempotency gate for all payment methods.
-        // Insert as unpaid so the wallet path can claim it and fulfil exactly once.
-        $pdo->prepare("INSERT INTO payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?, 'Unpaid','wallet')")->execute([$userId, $paymentId, date('Y/m/d H:i:s'), $order['amount']]);
-        $pdo->prepare("UPDATE sherlock_panel_orders SET payment_order_id = ? WHERE id_order = ?")->execute([$paymentId, $orderId]);
+        try {
+            $pdo->beginTransaction();
+            $lock = $pdo->prepare("SELECT id_order, amount, status FROM sherlock_panel_orders WHERE id_order = ? AND user_id = ? FOR UPDATE");
+            $lock->execute([$orderId, $userId]);
+            $lockedOrder = $lock->fetch(PDO::FETCH_ASSOC);
+            if (!$lockedOrder || $lockedOrder['status'] !== 'unpaid') throw new RuntimeException('order_not_payable');
+            $freshStmt = $pdo->prepare('SELECT * FROM user WHERE id = ? FOR UPDATE');
+            $freshStmt->execute([$userId]);
+            $freshUser = $freshStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$freshUser || (int) $freshUser['Balance'] < (int) $lockedOrder['amount']) throw new RuntimeException('insufficient_balance');
+            if (!deductBalance($freshUser, (int) $lockedOrder['amount'])) throw new RuntimeException('wallet_debit_failed');
+            // claimPaymentPaid() is the idempotency gate for all payment methods.
+            // Insert unpaid so the wallet path claims and fulfils exactly once.
+            $pdo->prepare("INSERT INTO payment_report (id_user,id_order,time,price,payment_Status,Payment_Method) VALUES (?,?,?,?, 'Unpaid','wallet')")->execute([$userId, $paymentId, date('Y/m/d H:i:s'), $lockedOrder['amount']]);
+            $link = $pdo->prepare("UPDATE sherlock_panel_orders SET payment_order_id = ? WHERE id_order = ? AND status = 'unpaid' AND payment_order_id IS NULL");
+            $link->execute([$paymentId, $orderId]);
+            if ($link->rowCount() !== 1) throw new RuntimeException('order_link_failed');
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            $message = $e->getMessage() === 'insufficient_balance' ? 'موجودی کیف پول کافی نیست.' : 'پرداخت کیف پول انجام نشد؛ مبلغی کم نشده است. دوباره تلاش کن.';
+            sendmessage($userId, $message, $keyboard, 'HTML');
+            return true;
+        }
         if (claimPaymentPaid($paymentId)) DirectPayment($paymentId);
         return true;
     }
     if ($step === 'panel_billing' && in_array($callback, ['panel_bill_hourly', 'panel_bill_monthly'], true)) {
         $draft = ['billing' => $callback === 'panel_bill_hourly' ? 'hourly' : 'monthly', 'groups' => []];
         sherlockPanelDraftSave($pdo, $userId, $draft);
-        try { $groups = sherlockPasarGuardGroups(); } catch (Throwable $e) { error_log('Panel group lookup failed: ' . $e->getMessage()); $groups = []; }
+        try { $groups = sherlockPanelAllowedGroups(sherlockPasarGuardGroups()); } catch (Throwable $e) { error_log('Panel group lookup failed: ' . $e->getMessage()); $groups = []; }
         if (!$groups) { sendmessage($userId, 'فهرست گروه‌های پنل دریافت نشد؛ تنظیم API را بررسی کن.', $keyboard, 'HTML'); step('home', $userId); return true; }
         $rows = [];
         foreach ($groups as $g) $rows[] = [['text' => $g['name'] . ' (انتخاب)', 'callback_data' => 'panel_group_' . (int) $g['id']]];
@@ -171,7 +360,7 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
     if ($step === 'panel_groups' && preg_match('/^panel_group_(\d+)$/D', $callback, $m)) {
         $draft = sherlockPanelDraftGet($pdo, $userId);
         $id = (int) $m[1]; $groups = array_map('intval', $draft['groups'] ?? []);
-        try { $catalog = sherlockPasarGuardGroups(); } catch (Throwable $e) { $catalog = []; }
+        try { $catalog = sherlockPanelAllowedGroups(sherlockPasarGuardGroups()); } catch (Throwable $e) { $catalog = []; }
         $validIds = array_map(static fn($g) => (int) $g['id'], $catalog);
         if (!in_array($id, $validIds, true)) { sendmessage($userId, 'این گروه در فهرست مجاز نیست.', null, 'HTML'); return true; }
         if (in_array($id, $groups, true)) $groups = array_values(array_diff($groups, [$id])); else $groups[] = $id;

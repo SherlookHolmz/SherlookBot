@@ -1283,7 +1283,8 @@ function DirectPayment($order_id, $image = 'images.jpg')
     if ($panelOrder) {
         require_once __DIR__ . '/panel_sales.php';
         $claim = $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'provisioning' WHERE id_order = ? AND status IN ('unpaid','paid')");
-        $claim->execute([$order_id]);
+        // DirectPayment receives the payment_report ID; the panel order has its own ID.
+        $claim->execute([$panelOrder['id_order']]);
         if ($claim->rowCount() !== 1) return;
         try {
             $groups = json_decode((string) $panelOrder['group_ids'], true);
