@@ -1,15 +1,45 @@
 <?php
 
 /** Pricing helpers and API adapter for PasarGuard administrator panel sales. */
-function sherlockPanelQuote(int $gigabytes, int $duration, string $billing): int
+function sherlockPanelQuote(int $gigabytes, int $duration, string $billing, array $groupNames = []): int
 {
     if ($gigabytes < 1 || $duration < 1 || !in_array($billing, ['hourly', 'monthly'], true)) {
         throw new InvalidArgumentException('Invalid panel package.');
     }
 
-    $gbRate = (int) config_get('shop', $billing === 'monthly' ? 'panel_sale_monthly_gb_rate' : 'panel_sale_hourly_gb_rate', $billing === 'monthly' ? 1900 : 3800);
-    $timeRate = (int) config_get('shop', $billing === 'monthly' ? 'panel_sale_monthly_day_rate' : 'panel_sale_hourly_rate', $billing === 'monthly' ? 890 : 75);
-    return ($gigabytes * $gbRate) + ($duration * $timeRate);
+    $groupNames = array_values(array_unique(array_map(static function ($name): string {
+        $name = mb_strtolower(trim((string) $name));
+        return $name === 'وایرگارد' ? 'iranwg' : $name;
+    }, $groupNames)));
+    if (!$groupNames) $groupNames = ['iranwg'];
+    $wgGb = max(1, (int) config_get('shop', $billing === 'monthly' ? 'panel_sale_monthly_gb_rate' : 'panel_sale_hourly_gb_rate', $billing === 'monthly' ? 1900 : 3800));
+    $wgTime = max(1, (int) config_get('shop', $billing === 'monthly' ? 'panel_sale_monthly_day_rate' : 'panel_sale_hourly_rate', $billing === 'monthly' ? 890 : 75));
+    $turkeyMonthlyGb = max(1, (int) config_get('shop', 'panel_sale_turkey_monthly_gb_rate', '1100'));
+    $turkeyMonthlyDay = max(1, (int) config_get('shop', 'panel_sale_turkey_monthly_day_rate', '500'));
+    $turkeyGb = $billing === 'monthly' ? $turkeyMonthlyGb : $turkeyMonthlyGb * 2;
+    $turkeyTime = $billing === 'monthly' ? $turkeyMonthlyDay : (int) ceil($turkeyMonthlyDay / 12);
+    $totalGb = 0;
+    $totalTime = 0;
+    foreach ($groupNames as $name) {
+        if ($name === 'ترکیه') {
+            $totalGb += $turkeyGb;
+            $totalTime += $turkeyTime;
+        } elseif ($name === 'تانل') {
+            $totalGb += (int) ceil($wgGb * 0.8);
+            $totalTime += (int) ceil($wgTime * 0.8);
+        } else {
+            $totalGb += $wgGb;
+            $totalTime += $wgTime;
+        }
+    }
+    $markupPercent = max(0, min(500, (int) config_get('shop', 'panel_sale_combo_markup_percent', '20')));
+    $markup = 1 + (($markupPercent / 100) * max(0, count($groupNames) - 1));
+    return (int) ceil((($gigabytes * $totalGb) + ($duration * $totalTime)) * $markup);
+}
+
+function sherlockPanelGroupLabel(string $name): string
+{
+    return mb_strtolower(trim($name)) === 'iranwg' ? 'وایرگارد' : $name;
 }
 
 function sherlockPasarGuardRequest(string $method, string $path, ?array $payload = null): array
@@ -66,23 +96,10 @@ function sherlockPasarGuardCreateBuyerRole(string $name, array $groupIds): int
 {
     $groupIds = array_values(array_unique(array_map('intval', $groupIds)));
     if (!$groupIds) throw new InvalidArgumentException('Choose at least one allowed group.');
-    $role = sherlockPasarGuardRequest('POST', 'admin-role', [
-        'name' => $name,
-        'permissions' => [
-            'users' => [
-                'read' => ['scope' => 1],
-                'read_simple' => ['scope' => 1],
-                'create' => true,
-                'update' => ['scope' => 1],
-                'delete' => ['scope' => 1],
-            ],
-        ],
-        'limits' => ['max_users' => 50],
-        'access' => ['require_template' => false, 'allowed_group_ids' => $groupIds],
-        'features' => ['can_use_reset_strategy' => false, 'can_use_next_plan' => false],
-    ]);
-    $id = (int) ($role['id'] ?? 0);
-    if ($id < 1) throw new RuntimeException('PasarGuard did not return a role ID.');
+    sort($groupIds, SORT_NUMERIC);
+    $roleMap = json_decode((string) config_get('shop', 'panel_sale_role_map', '{}'), true);
+    $id = is_array($roleMap) ? (int) ($roleMap[implode(',', $groupIds)] ?? 0) : 0;
+    if ($id < 1) throw new RuntimeException('No restricted PasarGuard role is configured for this group combination.');
     return $id;
 }
 
@@ -358,7 +375,7 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
         try { $groups = sherlockPanelAllowedGroups(sherlockPasarGuardGroups()); } catch (Throwable $e) { error_log('Panel group lookup failed: ' . $e->getMessage()); $groups = []; }
         if (!$groups) { sendmessage($userId, 'فهرست گروه‌های پنل دریافت نشد؛ تنظیم API را بررسی کن.', $keyboard, 'HTML'); step('home', $userId); return true; }
         $rows = [];
-        foreach ($groups as $g) $rows[] = [['text' => $g['name'] . ' (انتخاب)', 'callback_data' => 'panel_group_' . (int) $g['id']]];
+        foreach ($groups as $g) $rows[] = [['text' => sherlockPanelGroupLabel((string) $g['name']) . ' (انتخاب)', 'callback_data' => 'panel_group_' . (int) $g['id']]];
         $rows[] = [['text' => 'ادامه', 'callback_data' => 'panel_groups_done'], ['text' => 'بازگشت', 'callback_data' => 'backuser']];
         sendmessage($userId, 'گروه‌های موردنظر را یکی‌یکی انتخاب کن. فقط همین گروه‌ها در نقش ادمین خریده‌شده مجاز خواهند بود:', json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE), 'HTML');
         step('panel_groups', $userId);
@@ -371,7 +388,9 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
         $validIds = array_map(static fn($g) => (int) $g['id'], $catalog);
         if (!in_array($id, $validIds, true)) { sendmessage($userId, 'این گروه در فهرست مجاز نیست.', null, 'HTML'); return true; }
         if (in_array($id, $groups, true)) $groups = array_values(array_diff($groups, [$id])); else $groups[] = $id;
-        $draft['groups'] = $groups; sherlockPanelDraftSave($pdo, $userId, $draft);
+        $draft['groups'] = $groups;
+        $draft['group_names'] = array_values(array_map(static fn($g) => (string) $g['name'], array_filter($catalog, static fn($g) => in_array((int) $g['id'], $groups, true))));
+        sherlockPanelDraftSave($pdo, $userId, $draft);
         sendmessage($userId, 'تعداد گروه‌های انتخاب‌شده: ' . count($groups) . '. برای برداشتن انتخاب، دوباره همان دکمه را بزن؛ برای ادامه «ادامه» را انتخاب کن.', null, 'HTML');
         return true;
     }
@@ -399,11 +418,11 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
     if ($step === 'panel_password') {
         if (strlen($text) < 12 || !preg_match('/[A-Z]/', $text) || !preg_match('/[a-z]/', $text) || !preg_match('/\d/', $text) || !preg_match('/[^A-Za-z0-9]/', $text)) { sendmessage($userId, 'رمز باید حداقل ۱۲ نویسه و شامل حرف بزرگ، حرف کوچک، عدد و نماد باشد.', null, 'HTML'); return true; }
         $draft = sherlockPanelDraftGet($pdo, $userId); $draft['password'] = sherlockPanelPasswordEncrypt($text); sherlockPanelDraftSave($pdo, $userId, $draft);
-        $price = sherlockPanelQuote((int) $draft['quota_gb'], (int) $draft['duration'], (string) $draft['billing']);
+        $price = sherlockPanelQuote((int) $draft['quota_gb'], (int) $draft['duration'], (string) $draft['billing'], (array) ($draft['group_names'] ?? []));
         $draft['price'] = $price; sherlockPanelDraftSave($pdo, $userId, $draft);
         $orderId = bin2hex(random_bytes(10));
-        $pdo->prepare("INSERT INTO sherlock_panel_orders (id_order,user_id,panel_username,encrypted_password,billing,group_ids,quota_gb,duration,amount,status) VALUES (?,?,?,?,?,?,?,?,?,'unpaid')")
-            ->execute([$orderId, $userId, $draft['username'], $draft['password'], $draft['billing'], json_encode($draft['groups']), $draft['quota_gb'], $draft['duration'], $price]);
+        $pdo->prepare("INSERT INTO sherlock_panel_orders (id_order,user_id,panel_username,encrypted_password,billing,group_ids,group_names,quota_gb,duration,amount,status) VALUES (?,?,?,?,?,?,?,?,?,?,'unpaid')")
+            ->execute([$orderId, $userId, $draft['username'], $draft['password'], $draft['billing'], json_encode($draft['groups']), json_encode($draft['group_names'] ?? [], JSON_UNESCAPED_UNICODE), $draft['quota_gb'], $draft['duration'], $price]);
         update('user', 'Processing_value_one', $orderId, 'id', $userId); update('user', 'Processing_value', $price, 'id', $userId);
         step('get_step_payment_panel', $userId);
         $pay = json_decode(json_encode($GLOBALS['step_payment'] ?? ['inline_keyboard'=>[]]), true);

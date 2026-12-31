@@ -20,13 +20,21 @@ function sherlockPanelSaleAdminMenu(): array
     $monthlyDay = (int) config_get('shop', 'panel_sale_monthly_day_rate', '890');
     $hourlyGb = (int) config_get('shop', 'panel_sale_hourly_gb_rate', '3800');
     $hourlyHour = (int) config_get('shop', 'panel_sale_hourly_rate', '75');
+    $turkeyGb = (int) config_get('shop', 'panel_sale_turkey_monthly_gb_rate', '1100');
+    $turkeyDay = (int) config_get('shop', 'panel_sale_turkey_monthly_day_rate', '500');
+    $comboMarkup = (int) config_get('shop', 'panel_sale_combo_markup_percent', '20');
     $text = "فروش پنل PasarGuard: " . ($enabled ? 'فعال' : 'غیرفعال')
-        . "\nماهانه: هر گیگ " . number_format($monthlyGb) . " تومان، هر روز " . number_format($monthlyDay) . " تومان"
-        . "\nساعتی: هر گیگ " . number_format($hourlyGb) . " تومان، هر ساعت " . number_format($hourlyHour) . " تومان";
+        . "\nوایرگارد ماهانه: هر گیگ " . number_format($monthlyGb) . "، هر روز " . number_format($monthlyDay) . " تومان"
+        . "\nترکیه ماهانه: هر گیگ " . number_format($turkeyGb) . "، هر روز " . number_format($turkeyDay) . " تومان"
+        . "\nتانل: ۲۰٪ ارزان‌تر از وایرگارد"
+        . "\nنرخ ساعتی وایرگارد: هر گیگ " . number_format($hourlyGb) . "، هر ساعت " . number_format($hourlyHour) . " تومان"
+        . "\nافزایش هر گروه اضافه: " . number_format($comboMarkup) . '٪';
     $keyboard = json_encode(['inline_keyboard' => [
         [['text' => $enabled ? 'غیرفعال‌کردن فروش پنل' : 'فعال‌کردن فروش پنل', 'callback_data' => 'panel_sale_toggle']],
         [['text' => 'تغییر گیگ ماهانه', 'callback_data' => 'panel_sale_rate_monthly_gb'], ['text' => 'تغییر روز ماهانه', 'callback_data' => 'panel_sale_rate_monthly_day']],
         [['text' => 'تغییر گیگ ساعتی', 'callback_data' => 'panel_sale_rate_hourly_gb'], ['text' => 'تغییر ساعت ساعتی', 'callback_data' => 'panel_sale_rate_hourly_hour']],
+        [['text' => 'تغییر گیگ ترکیه', 'callback_data' => 'panel_sale_rate_turkey_monthly_gb'], ['text' => 'تغییر روز ترکیه', 'callback_data' => 'panel_sale_rate_turkey_monthly_day']],
+        [['text' => 'تغییر درصد گروه اضافه', 'callback_data' => 'panel_sale_rate_combo_markup']],
     ]], JSON_UNESCAPED_UNICODE);
     return [$text, $keyboard];
 }
@@ -3562,19 +3570,20 @@ elseif ($datain == "systemsms") {
     config_set('shop', 'panel_sale_enabled', $current ? '0' : '1');
     [$panelSaleText, $panelSaleKeyboard] = sherlockPanelSaleAdminMenu();
     Editmessagetext($from_id, $message_id, $panelSaleText, $panelSaleKeyboard);
-} elseif (preg_match('/^panel_sale_rate_(monthly_gb|monthly_day|hourly_gb|hourly_hour)$/D', (string) $datain, $panelSaleRateMatch) && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+} elseif (preg_match('/^panel_sale_rate_(monthly_gb|monthly_day|hourly_gb|hourly_hour|turkey_monthly_gb|turkey_monthly_day|combo_markup)$/D', (string) $datain, $panelSaleRateMatch) && ($adminrulecheck['rule'] ?? '') === 'administrator') {
     $field = $panelSaleRateMatch[1];
-    $labels = ['monthly_gb' => 'ماهانه هر گیگ', 'monthly_day' => 'ماهانه هر روز', 'hourly_gb' => 'ساعتی هر گیگ', 'hourly_hour' => 'ساعتی هر ساعت'];
+    $labels = ['monthly_gb' => 'وایرگارد ماهانه هر گیگ', 'monthly_day' => 'وایرگارد ماهانه هر روز', 'hourly_gb' => 'وایرگارد ساعتی هر گیگ', 'hourly_hour' => 'وایرگارد ساعتی هر ساعت', 'turkey_monthly_gb' => 'ترکیه ماهانه هر گیگ', 'turkey_monthly_day' => 'ترکیه ماهانه هر روز', 'combo_markup' => 'درصد افزایش هر گروه اضافه'];
     step('panel_sale_rate_' . $field, $from_id);
     sendmessage($from_id, 'قیمت جدید ' . $labels[$field] . ' را به تومان و به‌صورت عدد صحیح بفرست:', $backadmin, 'HTML');
-} elseif (preg_match('/^panel_sale_rate_(monthly_gb|monthly_day|hourly_gb|hourly_hour)$/D', (string) ($user['step'] ?? ''), $panelSaleRateMatch)) {
+} elseif (preg_match('/^panel_sale_rate_(monthly_gb|monthly_day|hourly_gb|hourly_hour|turkey_monthly_gb|turkey_monthly_day|combo_markup)$/D', (string) ($user['step'] ?? ''), $panelSaleRateMatch)) {
     if (($adminrulecheck['rule'] ?? '') !== 'administrator') {
         step('home', $from_id);
         return;
     }
     $newRate = trim((string) $text);
-    if (!preg_match('/^[0-9]{1,9}$/D', $newRate) || (int) $newRate < 1) {
-        sendmessage($from_id, 'قیمت باید عدد صحیحی بین ۱ تا ۹۹۹٬۹۹۹٬۹۹۹ تومان باشد.', $backadmin, 'HTML');
+    $maxRate = $panelSaleRateMatch[1] === 'combo_markup' ? 500 : 999999999;
+    if (!preg_match('/^[0-9]{1,9}$/D', $newRate) || (int) $newRate < 1 || (int) $newRate > $maxRate) {
+        sendmessage($from_id, $panelSaleRateMatch[1] === 'combo_markup' ? 'درصد باید عدد صحیحی بین ۱ تا ۵۰۰ باشد.' : 'قیمت باید عدد صحیحی بین ۱ تا ۹۹۹٬۹۹۹٬۹۹۹ تومان باشد.', $backadmin, 'HTML');
         return;
     }
     $settingNames = [
@@ -3582,6 +3591,9 @@ elseif ($datain == "systemsms") {
         'monthly_day' => 'panel_sale_monthly_day_rate',
         'hourly_gb' => 'panel_sale_hourly_gb_rate',
         'hourly_hour' => 'panel_sale_hourly_rate',
+        'turkey_monthly_gb' => 'panel_sale_turkey_monthly_gb_rate',
+        'turkey_monthly_day' => 'panel_sale_turkey_monthly_day_rate',
+        'combo_markup' => 'panel_sale_combo_markup_percent',
     ];
     config_set('shop', $settingNames[$panelSaleRateMatch[1]], (string) (int) $newRate);
     step('home', $from_id);
