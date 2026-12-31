@@ -1331,6 +1331,238 @@ function mini_purchase(array $data, string $method): void
     ));
 }
 
+function mini_trial_options(array $data, string $method): void
+{
+    global $pdo, $setting, $tokencheck;
+
+    if ($method !== 'GET') {
+        sendJsonResponse(false, 'Method invalid; must be GET', [], 405);
+    }
+
+    $user = select('user', '*', 'token', $tokencheck, 'select');
+    if (!$user) {
+        sendJsonResponse(false, 'User not found', [], 404);
+    }
+
+    $adminIds = select('admin', 'id_admin', null, null, 'FETCH_COLUMN');
+    $isAdmin = is_array($adminIds) && in_array((string) $user['id'], array_map('strval', $adminIds), true);
+    $trialEnabled = check_active_btn($setting['keyboardmain'] ?? '', 'text_usertest');
+    $remaining = $isAdmin ? null : max(0, (int) ($user['limit_usertest'] ?? 0));
+
+    $stmt = $pdo->prepare("SELECT * FROM marzban_panel WHERE status = 'active' AND TestAccount = 'ONTestAccount' AND (agent = :agent OR agent = 'all') ORDER BY display_order, id");
+    $stmt->execute([':agent' => $user['agent']]);
+    $panels = [];
+    while ($panel = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        $hiddenUsers = json_decode($panel['hide_user'] ?? '[]', true);
+        if (is_array($hiddenUsers) && in_array($user['id'], $hiddenUsers)) {
+            continue;
+        }
+
+        if ($panel['type'] === 'Manualsale') {
+            $stockStmt = $pdo->prepare("SELECT COUNT(*) FROM manualsell WHERE codepanel = :panel AND codeproduct = 'usertest' AND status = 'active'");
+            $stockStmt->execute([':panel' => $panel['code_panel']]);
+            if ((int) $stockStmt->fetchColumn() < 1) {
+                continue;
+            }
+        }
+
+        $displayName = (string) $panel['name_panel'];
+        if (preg_match('/ترکیه|turkey|t[uü]rkiye/i', $displayName)) {
+            $displayName = preg_replace('/منطقه\s*ای|منطقه‌ای/u', 'اقتصادی', $displayName);
+        }
+
+        $panels[] = [
+            'id' => (string) $panel['code_panel'],
+            'name' => $displayName,
+            'requires_username' => in_array(usernameMethodKey($panel['MethodUsername']), ['customUsername', 'customUsernameRandom'], true),
+            'hours' => max(1, (int) ($panel['time_usertest'] ?? 1)),
+            'volume_mb' => max(0, (int) ($panel['val_usertest'] ?? 0)),
+        ];
+    }
+
+    sendJsonResponse(true, 'Successful', [
+        'enabled' => $trialEnabled,
+        'is_admin' => $isAdmin,
+        'remaining_trials' => $remaining,
+        'can_trial' => $trialEnabled && ($isAdmin || $remaining > 0) && count($panels) > 0,
+        'panels' => $panels,
+    ]);
+}
+
+function mini_trial(array $data, string $method): void
+{
+    global $pdo, $setting, $tokencheck, $textbotlang, $ManagePanel;
+
+    if ($method !== 'POST') {
+        sendJsonResponse(false, 'Method invalid; must be POST', [], 405);
+    }
+
+    $user = select('user', '*', 'token', $tokencheck, 'select');
+    if (!$user) {
+        sendJsonResponse(false, 'User not found', [], 404);
+    }
+    if (!check_active_btn($setting['keyboardmain'] ?? '', 'text_usertest')) {
+        sendJsonResponse(false, $textbotlang['users']['usertest']['unavailable'], [], 403);
+    }
+
+    $panelId = trim((string) ($data['panel_id'] ?? ''));
+    if ($panelId === '') {
+        sendJsonResponse(false, 'Select a test location', [], 400);
+    }
+
+    $panelStmt = $pdo->prepare("SELECT * FROM marzban_panel WHERE code_panel = :panel_id AND status = 'active' AND TestAccount = 'ONTestAccount' AND (agent = :agent OR agent = 'all') LIMIT 1");
+    $panelStmt->execute([':panel_id' => $panelId, ':agent' => $user['agent']]);
+    $panel = $panelStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$panel) {
+        sendJsonResponse(false, $textbotlang['users']['sell']['nullPanel'], [], 404);
+    }
+
+    $hiddenUsers = json_decode($panel['hide_user'] ?? '[]', true);
+    if (is_array($hiddenUsers) && in_array($user['id'], $hiddenUsers)) {
+        sendJsonResponse(false, $textbotlang['users']['sell']['nullPanel'], [], 404);
+    }
+    if ($panel['type'] === 'Manualsale') {
+        $stockStmt = $pdo->prepare("SELECT COUNT(*) FROM manualsell WHERE codepanel = :panel AND codeproduct = 'usertest' AND status = 'active'");
+        $stockStmt->execute([':panel' => $panel['code_panel']]);
+        if ((int) $stockStmt->fetchColumn() < 1) {
+            sendJsonResponse(false, $textbotlang['users']['sell']['stockFinished'], [], 409);
+        }
+    }
+
+    $adminIds = select('admin', 'id_admin', null, null, 'FETCH_COLUMN');
+    $isAdmin = is_array($adminIds) && in_array((string) $user['id'], array_map('strval', $adminIds), true);
+    $quotaConsumed = false;
+    $invoiceId = bin2hex(random_bytes(4));
+    $invoiceCreated = false;
+    try {
+        if (!$isAdmin) {
+            $quotaStmt = $pdo->prepare('UPDATE user SET limit_usertest = limit_usertest - 1 WHERE id = :id AND limit_usertest > 0');
+            $quotaStmt->execute([':id' => $user['id']]);
+            if ($quotaStmt->rowCount() !== 1) {
+                sendJsonResponse(false, $textbotlang['users']['usertest']['limitwarning'], [], 409);
+            }
+            $quotaConsumed = true;
+        }
+
+        $methodKey = usernameMethodKey($panel['MethodUsername']);
+        $requiresUsername = in_array($methodKey, ['customUsername', 'customUsernameRandom'], true);
+        $customUsername = trim((string) ($data['custom_username'] ?? ''));
+        if ($requiresUsername && !preg_match('~(?!_)^[a-z][a-z\d_]{2,32}(?<!_)$~i', $customUsername)) {
+            if ($quotaConsumed) {
+                $pdo->prepare('UPDATE user SET limit_usertest = limit_usertest + 1 WHERE id = ?')->execute([$user['id']]);
+            }
+            sendJsonResponse(false, $textbotlang['users']['invalidusername'], [], 400);
+        }
+
+        $username = strtolower(generateUsername(
+            $user['id'],
+            $panel['MethodUsername'],
+            $user['username'],
+            $invoiceId,
+            $requiresUsername ? $customUsername : '',
+            $panel['namecustom'],
+            $user['namecustom']
+        ));
+        $existingPanelUser = $ManagePanel->DataUser($panel['name_panel'], $username);
+        if (isset($existingPanelUser['username']) || rowExists('invoice', 'username', $username)) {
+            $username = strtolower((string) random_int(1000000, 9999999) . '_' . $username);
+            $existingPanelUser = $ManagePanel->DataUser($panel['name_panel'], $username);
+            if (isset($existingPanelUser['username']) || rowExists('invoice', 'username', $username)) {
+                throw new RuntimeException('Generated test username already exists');
+            }
+        }
+
+        $hours = max(1, (int) ($panel['time_usertest'] ?? 1));
+        $volumeMb = max(0, (int) ($panel['val_usertest'] ?? 0));
+        $notifications = json_encode(['volume' => false, 'time' => false]);
+        $insertStmt = $pdo->prepare("INSERT INTO invoice (id_user, id_invoice, username, time_sell, Service_location, name_product, price_product, Volume, Service_time, Status, notifctions) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'active', ?)");
+        $insertStmt->execute([
+            $user['id'],
+            $invoiceId,
+            $username,
+            time(),
+            $panel['name_panel'],
+            $textbotlang['common']['labels']['testService5'],
+            $volumeMb,
+            $hours,
+            $notifications,
+        ]);
+        if ($insertStmt->rowCount() !== 1) {
+            throw new RuntimeException('Could not record test service');
+        }
+        $invoiceCreated = true;
+
+        $expire = strtotime('+' . $hours . ' hours');
+        $panelData = [
+            'expire' => $expire,
+            'data_limit' => $volumeMb * 1048576,
+            'from_id' => $user['id'],
+            'username' => $user['username'],
+            'type' => 'usertest',
+        ];
+        $result = $ManagePanel->createUser($panel['name_panel'], 'usertest', $username, $panelData);
+        if (!is_array($result) || empty($result['username'])) {
+            $message = is_array($result) ? (string) ($result['msg'] ?? 'unknown error') : 'unknown error';
+            $pdo->prepare("UPDATE invoice SET Status = 'Unsuccessful' WHERE id_invoice = ?")->execute([$invoiceId]);
+            $invoiceCreated = false;
+            throw new RuntimeException($message);
+        }
+    } catch (Throwable $exception) {
+        if ($invoiceCreated) {
+            $pdo->prepare("UPDATE invoice SET Status = 'Unsuccessful' WHERE id_invoice = ?")->execute([$invoiceId]);
+        }
+        if ($quotaConsumed) {
+            $pdo->prepare('UPDATE user SET limit_usertest = limit_usertest + 1 WHERE id = ?')->execute([$user['id']]);
+        }
+        error_log('Mini App test service creation failed for user ' . $user['id'] . ': ' . $exception->getMessage());
+        sendJsonResponse(false, $textbotlang['users']['usertest']['errorcreat'], [], 502);
+    }
+
+    try {
+        if (in_array($methodKey, ['customTextSequential', 'usernameSequential', 'numericIdSequential', 'agentCustomTextSequential'], true)) {
+            $nextValue = (int) $user['number_username'] + 1;
+            update('user', 'number_username', $nextValue, 'id', $user['id']);
+            if (in_array($methodKey, ['customTextSequential', 'agentCustomTextSequential'], true)) {
+                config_set('setting', 'numbercount', (int) $setting['numbercount'] + 1);
+            }
+        }
+    } catch (Throwable $exception) {
+        error_log('Mini App test username counter update failed for user ' . $user['id'] . ': ' . $exception->getMessage());
+    }
+
+    $subLink = $panel['sublink'] === 'onsublink' ? (string) ($result['subscription_url'] ?? '') : '';
+    $configs = is_array($result['configs'] ?? null) ? $result['configs'] : [];
+    $message = $textbotlang['textbot']['afterText'];
+    if ($panel['type'] === 'WGDashboard') {
+        $message = $textbotlang['users']['sell']['created'];
+    } elseif (in_array($panel['type'], ['ibsng', 'mikrotik'], true)) {
+        $message = $textbotlang['textbot']['afterPayIbsng'];
+    }
+    $message = str_replace('{username}', $result['username'], $message);
+    $message = str_replace('{name_service}', $textbotlang['common']['labels']['test'], $message);
+    $message = str_replace('{location}', $panel['name_panel'], $message);
+    $message = str_replace('{day}', (string) $hours, $message);
+    $message = str_replace('{volume}', (string) $volumeMb, $message);
+    $message = str_replace('{config}', '<code>' . $subLink . '</code>', $message);
+    $message = str_replace('{links}', implode("\n", $configs), $message);
+    $message = str_replace('{links2}', $subLink, $message);
+    try {
+        sendMessageService($panel, $result['configs'] ?? [], $subLink, $result['username'], null, $message, $invoiceId, $user['id'], wireguard: $result['wireguard'] ?? []);
+    } catch (Throwable $exception) {
+        error_log('Mini App test Telegram delivery failed for user ' . $user['id'] . ': ' . $exception->getMessage());
+    }
+
+    sendJsonResponse(true, 'Test service created', [
+        'invoice_id' => $invoiceId,
+        'username' => $result['username'],
+        'panel' => $panel['name_panel'],
+        'hours' => $hours,
+        'volume_mb' => $volumeMb,
+        'subscription_url' => $subLink,
+        'configs' => $configs,
+    ]);
+}
+
 match ($action) {
     'invoices' => mini_invoices($data, $method),
     'service' => mini_service($data, $method),
@@ -1341,6 +1573,8 @@ match ($action) {
     'services' => mini_services($data, $method),
     'custom_price' => mini_custom_price($data, $method),
     'purchase' => mini_purchase($data, $method),
+    'trial_options' => mini_trial_options($data, $method),
+    'trial' => mini_trial($data, $method),
     default => sendJsonResponse(false, "Action Invalid", []),
 };
 

@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>تست رایگان سرویس</title>
+  <script src="/app/js/telegram-web-app.js"></script>
+  <style>
+    :root { color-scheme: dark; font-family: Tahoma, Arial, sans-serif; background:#111827; color:#f9fafb; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(circle at 50% -10%,#26364d 0,#111827 42%); }
+    main { width:min(100%,560px); margin:auto; padding:24px 18px calc(30px + env(safe-area-inset-bottom)); }
+    header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:8px 0 22px; }
+    h1 { margin:0; font-size:22px; }
+    p { color:#cbd5e1; line-height:1.9; }
+    .card { background:rgba(31,41,55,.88); border:1px solid #374151; border-radius:20px; padding:20px; box-shadow:0 14px 45px #0003; }
+    .facts { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 20px; }
+    .pill { border-radius:999px; background:#1e3a5f; color:#dbeafe; padding:7px 11px; font-size:13px; }
+    label { display:block; margin:16px 0 8px; font-size:14px; }
+    select,input { width:100%; border:1px solid #4b5563; background:#111827; color:#f9fafb; border-radius:12px; min-height:48px; padding:0 12px; font:inherit; }
+    button,.link-button { border:0; display:inline-flex; align-items:center; justify-content:center; min-height:46px; border-radius:12px; padding:0 16px; font:inherit; font-weight:700; cursor:pointer; text-decoration:none; }
+    .primary { width:100%; margin-top:18px; background:#38bdf8; color:#082f49; }
+    .secondary { background:#374151; color:#f9fafb; }
+    button:disabled { opacity:.55; cursor:wait; }
+    .message { margin-top:16px; padding:12px 14px; border-radius:12px; background:#1f2937; color:#e5e7eb; line-height:1.8; }
+    .message.error { background:#451a1a; color:#fecaca; }
+    .message.success { background:#123528; color:#bbf7d0; }
+    .config { direction:ltr; text-align:left; word-break:break-all; padding:12px; margin-top:10px; border-radius:10px; background:#0b1220; border:1px solid #334155; font:12px/1.7 Consolas,monospace; }
+    .row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .small { color:#9ca3af; font-size:12px; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>تست رایگان سرویس</h1>
+      <a class="link-button secondary" href="/app/">بازگشت</a>
+    </header>
+    <section class="card" aria-live="polite">
+      <p>یک سرویس آزمایشی از پنل‌های فعال انتخاب کن. تعداد دفعات و مدت تست مطابق تنظیمات ربات است.</p>
+      <div class="facts" id="facts"><span class="pill">در حال بررسی شرایط تست…</span></div>
+      <div id="form" hidden>
+        <label for="panel">موقعیت تست</label>
+        <select id="panel"></select>
+        <div id="username-wrap" hidden>
+          <label for="username">نام کاربری دلخواه</label>
+          <input id="username" maxlength="33" autocomplete="username" placeholder="مثلاً test_user">
+          <div class="small">۳ تا ۳۳ نویسه؛ فقط حروف انگلیسی، عدد و زیرخط.</div>
+        </div>
+        <button id="create" class="primary" type="button">ساخت سرویس تست</button>
+      </div>
+      <div id="message" class="message">در حال اتصال…</div>
+      <div id="result" hidden></div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const app = window.Telegram && window.Telegram.WebApp;
+      const facts = document.getElementById('facts');
+      const form = document.getElementById('form');
+      const panelSelect = document.getElementById('panel');
+      const usernameWrap = document.getElementById('username-wrap');
+      const usernameInput = document.getElementById('username');
+      const createButton = document.getElementById('create');
+      const message = document.getElementById('message');
+      const result = document.getElementById('result');
+      let token = '';
+      let busy = false;
+
+      function showMessage(text, kind) {
+        message.textContent = text;
+        message.className = 'message' + (kind ? ' ' + kind : '');
+        message.hidden = !text;
+      }
+
+      function setFacts(items) {
+        facts.replaceChildren(...items.map(text => {
+          const node = document.createElement('span');
+          node.className = 'pill';
+          node.textContent = text;
+          return node;
+        }));
+      }
+
+      async function request(url, options) {
+        const response = await fetch(url, options);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.status === false || payload.success === false) {
+          const error = new Error(payload.msg || payload.message || 'درخواست انجام نشد. دوباره تلاش کن.');
+          error.status = response.status;
+          throw error;
+        }
+        return payload;
+      }
+
+      function renderResult(service) {
+        result.replaceChildren();
+        const title = document.createElement('h2');
+        title.textContent = 'سرویس تست آماده است';
+        result.append(title);
+        const detail = document.createElement('p');
+        detail.textContent = `${service.panel || 'پنل'} · ${service.hours} ساعت · ${service.volume_mb === 0 ? 'حجم نامحدود' : service.volume_mb + ' مگابایت'}`;
+        result.append(detail);
+        if (service.username) {
+          const username = document.createElement('div');
+          username.className = 'small';
+          username.textContent = 'نام کاربری: ' + service.username;
+          result.append(username);
+        }
+        const values = [];
+        if (service.subscription_url) values.push(service.subscription_url);
+        if (Array.isArray(service.configs)) values.push(...service.configs);
+        for (const value of [...new Set(values)]) {
+          const code = document.createElement('div');
+          code.className = 'config';
+          code.textContent = value;
+          result.append(code);
+        }
+        const copy = document.createElement('button');
+        copy.className = 'secondary';
+        copy.type = 'button';
+        copy.textContent = 'کپی لینک / تنظیمات';
+        copy.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(values.join('\n'));
+            copy.textContent = 'کپی شد';
+          } catch {
+            showMessage('کپی خودکار در این دستگاه در دسترس نیست؛ متن تنظیمات را لمس و کپی کن.', 'error');
+          }
+        });
+        if (values.length) result.append(copy);
+        result.hidden = false;
+      }
+
+      async function load() {
+        if (!app || !app.initData) {
+          facts.replaceChildren();
+          showMessage('این صفحه را از داخل تلگرام و دکمه تست رایگان ربات باز کن.', 'error');
+          return;
+        }
+        app.ready();
+        app.expand();
+        try {
+          const verified = await request('/api/verify', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({initData: app.initData})
+          });
+          token = verified.token;
+          const options = await request('/api/miniapp?actions=trial_options', {
+            headers: {Authorization: 'Bearer ' + token}
+          });
+          const data = options.obj || {};
+          const panels = Array.isArray(data.panels) ? data.panels : [];
+          const quota = data.is_admin ? 'سهمیه تست نامحدود' : `دفعات باقی‌مانده: ${Number(data.remaining_trials || 0)}`;
+          setFacts([quota, `${panels.length} موقعیت فعال`]);
+          if (!data.enabled) {
+            showMessage('قابلیت تست رایگان فعلاً در تنظیمات ربات غیرفعال است.', 'error');
+            return;
+          }
+          if (!panels.length) {
+            showMessage('در حال حاضر پنل فعالی برای تست رایگان موجود نیست.', 'error');
+            return;
+          }
+          if (!data.can_trial) {
+            showMessage('سهمیه تست رایگان این حساب تمام شده است.', 'error');
+            return;
+          }
+          panelSelect.replaceChildren(...panels.map(panel => {
+            const option = document.createElement('option');
+            option.value = panel.id;
+            option.textContent = `${panel.name} · ${panel.hours} ساعت · ${panel.volume_mb === 0 ? 'نامحدود' : panel.volume_mb + ' مگابایت'}`;
+            option.dataset.requiresUsername = panel.requires_username ? '1' : '0';
+            return option;
+          }));
+          panelSelect.addEventListener('change', () => {
+            usernameWrap.hidden = panelSelect.selectedOptions[0]?.dataset.requiresUsername !== '1';
+          });
+          panelSelect.dispatchEvent(new Event('change'));
+          form.hidden = false;
+          showMessage('موقعیت را انتخاب کن و سرویس آزمایشی را بساز.');
+        } catch (error) {
+          showMessage(error.status === 403
+            ? 'دسترسی تست مجاز نیست. اگر ربات احراز شماره یا تأیید حساب می‌خواهد، اول آن مرحله را در ربات کامل کن.'
+            : (error.message || 'اتصال برقرار نشد؛ دوباره تلاش کن.'), 'error');
+        }
+      }
+
+      createButton.addEventListener('click', async () => {
+        if (busy || !token) return;
+        const selected = panelSelect.selectedOptions[0];
+        if (!selected) return;
+        if (selected.dataset.requiresUsername === '1' && !/^(?!_)[a-z][a-z\d_]{2,32}(?<!_)$/i.test(usernameInput.value.trim())) {
+          showMessage('نام کاربری باید با حرف انگلیسی شروع شود و ۳ تا ۳۳ نویسه باشد.', 'error');
+          return;
+        }
+        busy = true;
+        createButton.disabled = true;
+        createButton.textContent = 'در حال ساخت…';
+        showMessage('درخواست ثبت شد؛ ساخت سرویس ممکن است چند ثانیه طول بکشد.');
+        try {
+          const payload = await request('/api/miniapp', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
+            body: JSON.stringify({actions: 'trial', panel_id: selected.value, custom_username: usernameInput.value.trim()})
+          });
+          form.hidden = true;
+          showMessage('سرویس ساخته شد. لینک و تنظیمات در همین صفحه و پیام‌های ربات در دسترس‌اند.', 'success');
+          renderResult(payload.obj || {});
+          if (app.HapticFeedback) app.HapticFeedback.notificationOccurred('success');
+        } catch (error) {
+          showMessage(error.message || 'ساخت سرویس انجام نشد؛ سهمیه تستت برگردانده شده است.', 'error');
+          createButton.disabled = false;
+          createButton.textContent = 'تلاش دوباره';
+          busy = false;
+          if (app.HapticFeedback) app.HapticFeedback.notificationOccurred('error');
+        }
+      });
+
+      load();
+    })();
+  </script>
+</body>
+</html>

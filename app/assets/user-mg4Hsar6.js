@@ -1,4 +1,4 @@
-import{c}from"./index-sherlook-region1.js?v=20261231-miniapp1";/**
+import{c}from"./index-sherlook-region1.js?v=20261231-trial1";/**
  * @license lucide-react v0.511.0 - ISC
  *
  * This source code is licensed under the ISC license.
