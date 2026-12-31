@@ -1282,6 +1282,10 @@ function DirectPayment($order_id, $image = 'images.jpg')
     $panelOrder = $panelOrderStmt->fetch(PDO::FETCH_ASSOC);
     if ($panelOrder) {
         require_once __DIR__ . '/panel_sales.php';
+        if (!sherlockPanelAccessApproved($pdo, (string) $panelOrder['user_id'])) {
+            sendmessage($panelOrder['user_id'], 'پرداخت ثبت شده است؛ پس از تأیید درخواست خرید پنل، سفارش پرداخت‌شده را از دکمهٔ پیگیری دریافت می‌کنی.', null, 'HTML');
+            return;
+        }
         $claim = $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'provisioning' WHERE id_order = ? AND status IN ('unpaid','paid')");
         // DirectPayment receives the payment_report ID; the panel order has its own ID.
         $claim->execute([$panelOrder['id_order']]);
