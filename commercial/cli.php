@@ -10,7 +10,7 @@ use Sherlook\Commercial\Orders;
 
 try {
     if ($argc < 4) {
-        throw new InvalidArgumentException('Usage: php cli.php CATALOG ORDERS list|put|remove|price|publish|order [arguments]');
+        throw new InvalidArgumentException('Usage: php cli.php CATALOG ORDERS list|put|remove|price|publish|order|orders|status [arguments]');
     }
     $catalog = new Catalog($argv[1]);
     $command = $argv[3];
@@ -43,6 +43,10 @@ try {
             $product['published'] = $argv[5] === '1';
         }
         $catalog->upsert($product);
+    } elseif ($command === 'orders') {
+        $result = array_values((new Orders($argv[2]))->all());
+    } elseif ($command === 'status' && isset($argv[4], $argv[5])) {
+        $result = (new Orders($argv[2]))->changeStatus($argv[4], $argv[5]);
     } elseif ($command === 'order' && isset($argv[4], $argv[5])) {
         if (!ctype_digit($argv[5]) || strlen($argv[5]) > 4) {
             throw new InvalidArgumentException('Expected integer quantity');
