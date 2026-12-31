@@ -42,8 +42,11 @@ function setting_setting_info(array $data, string $method): void
     validateMethod('GET', $method);
 
     try {
+        $shopSettings = config_all('shop');
+        // Never expose the PasarGuard provisioning credential to the admin UI/API.
+        unset($shopSettings['panel_sale_api_key']);
         sendJsonResponse(true, "Successful", [
-            'setting_shop' => config_all('shop'),
+            'setting_shop' => $shopSettings,
             'setting_General' => config_all('setting')
         ]);
     } catch (Exception $e) {

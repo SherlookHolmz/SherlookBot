@@ -1243,6 +1243,10 @@ function linkPaymentToOrder(string $order_id, $user): void
     } elseif ($user['step'] == "get_step_payment_service") {
         update("service_other", "id_payment", $order_id, "id", $user['Processing_value_one']);
         step('home', $user['id']);
+    } elseif ($user['step'] == "get_step_payment_panel") {
+        global $pdo;
+        $pdo->prepare("UPDATE sherlock_panel_orders SET payment_order_id = ? WHERE id_order = ? AND user_id = ? AND status = 'unpaid'")->execute([$order_id, $user['Processing_value_one'], $user['id']]);
+        step('home', $user['id']);
     }
 }
 function paymentOrder($order_id): array
@@ -1273,6 +1277,41 @@ function DirectPayment($order_id, $image = 'images.jpg')
     $porsantreport = config_get('topic', "porsantreport");
     $setting = config_all('setting');
     $Payment_report = select("payment_report", "*", "id_order", $order_id, "select");
+    $panelOrderStmt = $pdo->prepare("SELECT * FROM sherlock_panel_orders WHERE payment_order_id = ? AND status IN ('unpaid','paid','provisioning') LIMIT 1");
+    $panelOrderStmt->execute([$order_id]);
+    $panelOrder = $panelOrderStmt->fetch(PDO::FETCH_ASSOC);
+    if ($panelOrder) {
+        require_once __DIR__ . '/panel_sales.php';
+        $claim = $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'provisioning' WHERE id_order = ? AND status IN ('unpaid','paid')");
+        $claim->execute([$order_id]);
+        if ($claim->rowCount() !== 1) return;
+        try {
+            $groups = json_decode((string) $panelOrder['group_ids'], true);
+            if (!is_array($groups) || !$groups) throw new RuntimeException('Panel order has no allowed groups.');
+            $roleId = sherlockPasarGuardCreateBuyerRole('sherlook-' . substr(hash('sha256', $order_id), 0, 20), $groups);
+            $admin = sherlockPasarGuardCreateAdmin(
+                $panelOrder['panel_username'],
+                sherlockPanelPasswordDecrypt($panelOrder['encrypted_password']),
+                (int) $panelOrder['quota_gb'] * 1024 * 1024 * 1024,
+                $roleId
+            );
+            $remoteId = (string) ($admin['id'] ?? $admin['username'] ?? '');
+            $durationSeconds = (int) $panelOrder['duration'] * ($panelOrder['billing'] === 'hourly' ? 3600 : 86400);
+            $expiresAt = time() + $durationSeconds;
+            $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'fulfilled', remote_admin_id = ?, expires_at = ?, fulfilled_at = NOW() WHERE payment_order_id = ?")->execute([$remoteId, $expiresAt, $order_id]);
+            $panelPassword = sherlockPanelPasswordDecrypt($panelOrder['encrypted_password']);
+            sendmessage($panelOrder['user_id'], "ادمین محدود پنل ساخته شد.\nنام کاربری: <code>" . htmlspecialchars($panelOrder['panel_username'], ENT_QUOTES, 'UTF-8') . "</code>\nرمز: <code>" . htmlspecialchars($panelPassword, ENT_QUOTES, 'UTF-8') . "</code>\nانقضا: " . date('Y-m-d H:i', $expiresAt), $keyboard, 'HTML');
+        } catch (Throwable $e) {
+            $failed = $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'failed' WHERE payment_order_id = ? AND status = 'provisioning'");
+            $failed->execute([$order_id]);
+            if ($failed->rowCount() === 1) {
+                addBalance($panelOrder['user_id'], (int) $panelOrder['amount']);
+            }
+            error_log('PasarGuard panel fulfillment failed for order ' . $order_id . ': ' . $e->getMessage());
+            sendmessage($panelOrder['user_id'], 'ساخت پنل ناموفق بود و مبلغ به کیف پولت برگشت داده شد.', $keyboard, 'HTML');
+        }
+        return;
+    }
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = select("user", "*", "id", $Payment_report['id_user'], "select");
     $linkedOrder = paymentOrder($Payment_report['id_order']);

@@ -12,6 +12,7 @@ mirzaEnsureInstallerRemoved();
 require_once 'keyboard.php';
 require_once 'vendor/autoload.php';
 require_once 'panels.php';
+require_once __DIR__ . '/panel_sales.php';
 $textbotlang = languagechange();
 $text = restoreCustomEmojiLabel($text);
 #-----------telegram_ip_ranges------------#
@@ -58,9 +59,12 @@ $first_name = sanitizeUserName($first_name);
 $setting = config_all('setting');
 $ManagePanel = new ManagePanel();
 $keyboard_check = json_decode($setting['keyboardmain'], true);
-if (is_array($keyboard_check) && preg_match('/[\x{600}-\x{6FF}\x{FB50}-\x{FDFF}]/u', $keyboard_check['keyboard'][0][0]['text'])) {
-    $keyboardmain = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"text_usertest"},{"text":"text_wheel_luck"}],[{"text":"text_Purchased_services"},{"text":"accountwallet"}],[{"text":"text_affiliates"},{"text":"text_Tariff_list"}],[{"text":"text_support"},{"text":"text_help"}],[{"text":"text_agentpanel"},{"text":"text_requestagent"}]]}';
+if (is_array($keyboard_check) && preg_match('/[\x{600}-\x{6FF}\x{FB50}-\x{FDFF}]/u', $keyboard_check['keyboard'][0][0]['text'] ?? '')) {
+    $keyboardmain = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"text_Purchased_services"},{"text":"accountwallet"}],[{"text":"text_buy_panel"}],[{"text":"text_usertest"},{"text":"text_wheel_luck"}],[{"text":"text_affiliates"},{"text":"text_Tariff_list"}],[{"text":"text_support"},{"text":"text_help"}],[{"text":"text_agentpanel"},{"text":"text_requestagent"}]]}';
     config_set('setting', "keyboardmain", $keyboardmain);
+} elseif (is_array($keyboard_check) && !str_contains(json_encode($keyboard_check), 'text_buy_panel')) {
+    $keyboard_check['keyboard'][] = [['text' => 'text_buy_panel']];
+    config_set('setting', 'keyboardmain', json_encode($keyboard_check, JSON_UNESCAPED_UNICODE));
 }
 
 if (intval($from_id) == 0)
@@ -217,6 +221,9 @@ if ($setting['statusnoteforf'] == "0" && $user['agent'] == "f")
 if ($user['username'] == "none" || $user['username'] == null || $user['username'] != $username) {
     update("user", "username", $username, "id", $from_id);
 }
+if (sherlockHandlePanelSale($pdo, (string) $from_id, (string) $text, (string) $datain, $user, $keyboard)) {
+    return;
+}
 $lang_array = ['fa', 'en', 'ru', 'zh'];
 if (!in_array($user['lang'], $lang_array)) {
     update("user", "lang", 'fa', "id", $from_id);
@@ -271,7 +278,7 @@ $lastActive = intval($user['last_message_time']);
 if (
     $sessionTimeoutMin > 0
     && $lastActive > 0
-    && !in_array($user['step'], ['none', 'home', '', null, 'cart_to_cart_user', 'getresidcurrency', 'get_step_payment', 'get_step_payment_service', 'get_step_payment_buy', 'gettextticket', 'getextsupport', 'getmessageAsuser'], true)
+    && !in_array($user['step'], ['none', 'home', '', null, 'cart_to_cart_user', 'getresidcurrency', 'get_step_payment', 'get_step_payment_service', 'get_step_payment_buy', 'get_step_payment_panel', 'gettextticket', 'getextsupport', 'getmessageAsuser'], true)
     && !in_array($from_id, $admin_ids)
     && (time() - $lastActive) > $sessionTimeoutMin * 60
     && !in_array($text, ['/start', 'start'], true)
@@ -4922,7 +4929,7 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
     update("user", "Processing_value", $balancelast, "id", $from_id);
     sendmessage($from_id, $textbotlang['users']['Balance']['selectPayment'], $step_payment, 'HTML');
     step('get_step_payment', $from_id);
-} elseif (in_array($user['step'], ["get_step_payment", "get_step_payment_buy", "get_step_payment_service"]) && in_array($datain, ["cart_to_offline", "aqayepardakht", "zarinpal", "variza", "nowpayment", "iranpay1", "iranpay2", "iranpay4", "iranpay3", "digitaltron", "startelegrams"])) {
+} elseif (in_array($user['step'], ["get_step_payment", "get_step_payment_buy", "get_step_payment_service", "get_step_payment_panel"]) && in_array($datain, ["cart_to_offline", "aqayepardakht", "zarinpal", "variza", "nowpayment", "iranpay1", "iranpay2", "iranpay4", "iranpay3", "digitaltron", "startelegrams"])) {
     if ($user['step'] == "get_step_payment_buy") {
         $pending_order = select("invoice", "*", "id_invoice", $user['Processing_value_one'], "select");
         if ($pending_order == false || $pending_order['Status'] != "unpaid") {
@@ -4939,6 +4946,14 @@ if ($text == "/start" || $datain == "start" || $text == "start") {
             return;
         }
         $user['Processing_value'] = $pending_order['payable_amount'];
+    } elseif ($user['step'] == "get_step_payment_panel") {
+        $pending_order = select("sherlock_panel_orders", "*", "id_order", $user['Processing_value_one'], "select");
+        if ($pending_order == false || $pending_order['status'] != 'unpaid' || (string) $pending_order['user_id'] !== (string) $from_id) {
+            sendmessage($from_id, 'سفارش پنل معتبر نیست؛ دوباره شروع کن.', $keyboard, 'HTML');
+            step('home', $from_id);
+            return;
+        }
+        $user['Processing_value'] = $pending_order['amount'];
     }
     if ($datain == "cart_to_offline") {
         $mainbalance = config_get('pay', "minbalancecart");

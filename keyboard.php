@@ -23,6 +23,7 @@ if ($users == false) {
     );
 }
 $replacements = [
+    'text_buy_panel' => 'خرید پنل',
     'text_usertest' => $textbotlang['textbot']['userTest'],
     'text_Purchased_services' => $textbotlang['textbot']['purchasedServices'],
     'text_support' => $textbotlang['textbot']['support'],
