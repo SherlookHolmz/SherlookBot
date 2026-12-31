@@ -24,6 +24,7 @@ if ($users == false) {
 }
 $replacements = [
     'text_buy_panel' => 'خرید پنل',
+    'text_my_panels' => 'پنل‌های من',
     'text_usertest' => $textbotlang['textbot']['userTest'],
     'text_Purchased_services' => $textbotlang['textbot']['purchasedServices'],
     'text_support' => $textbotlang['textbot']['support'],
@@ -42,6 +43,20 @@ $keyboardLayout = json_decode($setting['keyboardmain'], true);
 $keyboardRows = [];
 if (is_array($keyboardLayout) && isset($keyboardLayout['keyboard']) && is_array($keyboardLayout['keyboard'])) {
     $keyboardRows = $keyboardLayout['keyboard'];
+}
+
+// Show personal PasarGuard panels only after an administrator approves access.
+try {
+    $approvalCheck = $pdo->prepare("SELECT 1 FROM sherlock_panel_access_requests WHERE user_id = ? AND status = 'approved' LIMIT 1");
+    $approvalCheck->execute([(string) $from_id]);
+    $approvedPanelBuyer = (bool) $approvalCheck->fetchColumn();
+} catch (Throwable $e) {
+    $approvedPanelBuyer = false;
+}
+if ($approvedPanelBuyer) {
+    $hasMyPanelsButton = false;
+    foreach ($keyboardRows as $row) foreach ($row as $item) if (($item['text'] ?? '') === 'text_my_panels') $hasMyPanelsButton = true;
+    if (!$hasMyPanelsButton) $keyboardRows[] = [['text' => 'text_my_panels']];
 }
 
 $agentPanelAllowed = $users['agent'] != "f";
@@ -114,6 +129,9 @@ if ($setting['inlinebtnmain'] == "oninline" && !empty($keyboardRows)) {
             }
             if ($keyboard['text'] == "text_buy_panel") {
                 $trace_keyboard[$key][$keyboard_key]['callback_data'] = "buy_panel";
+            }
+            if ($keyboard['text'] == "text_my_panels") {
+                $trace_keyboard[$key][$keyboard_key]['callback_data'] = "my_panels";
             }
         }
     }

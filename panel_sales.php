@@ -224,6 +224,42 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
 {
     if (isset($GLOBALS['Chat_type']) && $GLOBALS['Chat_type'] !== 'private') return false;
     $step = (string) ($user['step'] ?? 'home');
+    if ($callback === 'my_panels' || $text === 'پنل‌های من') {
+        if (!sherlockPanelAccessApproved($pdo, $userId)) {
+            sendmessage($userId, 'بخش پنل‌های من فقط پس از تأیید درخواست خرید پنل در دسترس است.', $keyboard, 'HTML');
+            return true;
+        }
+        $stmt = $pdo->prepare("SELECT panel_username, encrypted_password, group_ids, quota_gb, expires_at FROM sherlock_panel_orders WHERE user_id = ? AND status = 'fulfilled' ORDER BY fulfilled_at DESC LIMIT 10");
+        $stmt->execute([$userId]);
+        $orders = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (!$orders) {
+            sendmessage($userId, 'هنوز پنل ساخته‌شده‌ای برای حسابت ثبت نشده است.', $keyboard, 'HTML');
+            return true;
+        }
+        $panelAddress = sherlockPasarGuardPanelAddress();
+        $message = "پنل‌های ساخته‌شدهٔ تو:\n";
+        foreach ($orders as $order) {
+            $groups = json_decode((string) $order['group_ids'], true);
+            $groupNames = [];
+            try {
+                foreach (sherlockPanelAllowedGroups(sherlockPasarGuardGroups()) as $group) {
+                    if (in_array((int) $group['id'], array_map('intval', (array) $groups), true)) $groupNames[] = sherlockPanelGroupLabel((string) $group['name']);
+                }
+            } catch (Throwable $e) {
+                error_log('Panel list group lookup failed: ' . $e->getMessage());
+            }
+            $password = sherlockPanelPasswordDecrypt((string) $order['encrypted_password']);
+            $message .= "\nنام کاربری: <code>" . htmlspecialchars((string) $order['panel_username'], ENT_QUOTES, 'UTF-8') . "</code>"
+                . "\nرمز: <code>" . htmlspecialchars($password, ENT_QUOTES, 'UTF-8') . "</code>"
+                . "\nگروه‌ها: " . htmlspecialchars(implode('، ', $groupNames), ENT_QUOTES, 'UTF-8')
+                . "\nحجم: " . number_format((int) $order['quota_gb']) . ' GB';
+            if (!empty($order['expires_at'])) $message .= "\nانقضا: " . date('Y-m-d H:i', (int) $order['expires_at']);
+            if ($panelAddress !== '') $message .= "\n<a href=\"" . htmlspecialchars($panelAddress, ENT_QUOTES, 'UTF-8') . "\">ورود به پنل</a>";
+            $message .= "\n──────────\n";
+        }
+        sendmessage($userId, $message, $keyboard, 'HTML');
+        return true;
+    }
     if ($callback === 'buy_panel' || $text === 'خرید پنل') {
         if (config_get('shop', 'panel_sale_enabled', '0') !== '1') {
             sendmessage($userId, 'خرید پنل فعلاً فعال نیست.', $keyboard, 'HTML');
