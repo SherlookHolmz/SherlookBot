@@ -81,7 +81,7 @@ function sherlockPasarGuardPanelAddress(): string
     if (!filter_var($base, FILTER_VALIDATE_URL) || !is_array($parts) || strtolower((string) ($parts['scheme'] ?? '')) !== 'https' || empty($parts['host'])) {
         return '';
     }
-    return preg_match('~/admin$~i', $base) ? $base : $base . '/admin';
+    return preg_match('~/dashboard$~i', $base) ? $base : $base . '/dashboard';
 }
 
 function sherlockPasarGuardCreateAdmin(string $username, string $password, int $trafficBytes, int $roleId): array
