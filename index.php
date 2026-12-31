@@ -9,6 +9,17 @@ require_once 'botapi.php';
 require_once 'jdf.php';
 require_once 'function.php';
 mirzaEnsureInstallerRemoved();
+
+// Ensure the panel-sales button is persisted before keyboard.php builds this update's reply markup.
+$keyboardSetting = json_decode((string) config_get('setting', 'keyboardmain', ''), true);
+if (is_array($keyboardSetting) && preg_match('/[\x{600}-\x{6FF}\x{FB50}-\x{FDFF}]/u', $keyboardSetting['keyboard'][0][0]['text'] ?? '')) {
+    $keyboardSetting = json_decode('{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"text_Purchased_services"},{"text":"accountwallet"}],[{"text":"text_buy_panel"}],[{"text":"text_usertest"},{"text":"text_wheel_luck"}],[{"text":"text_affiliates"},{"text":"text_Tariff_list"}],[{"text":"text_support"},{"text":"text_help"}],[{"text":"text_agentpanel"},{"text":"text_requestagent"}]]}', true);
+    config_set('setting', 'keyboardmain', json_encode($keyboardSetting, JSON_UNESCAPED_UNICODE));
+} elseif (is_array($keyboardSetting) && !str_contains(json_encode($keyboardSetting), 'text_buy_panel')) {
+    $keyboardSetting['keyboard'][] = [['text' => 'text_buy_panel']];
+    config_set('setting', 'keyboardmain', json_encode($keyboardSetting, JSON_UNESCAPED_UNICODE));
+}
+
 require_once 'keyboard.php';
 require_once 'vendor/autoload.php';
 require_once 'panels.php';
@@ -58,15 +69,6 @@ if (isset($chat_member))
 $first_name = sanitizeUserName($first_name);
 $setting = config_all('setting');
 $ManagePanel = new ManagePanel();
-$keyboard_check = json_decode($setting['keyboardmain'], true);
-if (is_array($keyboard_check) && preg_match('/[\x{600}-\x{6FF}\x{FB50}-\x{FDFF}]/u', $keyboard_check['keyboard'][0][0]['text'] ?? '')) {
-    $keyboardmain = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"text_Purchased_services"},{"text":"accountwallet"}],[{"text":"text_buy_panel"}],[{"text":"text_usertest"},{"text":"text_wheel_luck"}],[{"text":"text_affiliates"},{"text":"text_Tariff_list"}],[{"text":"text_support"},{"text":"text_help"}],[{"text":"text_agentpanel"},{"text":"text_requestagent"}]]}';
-    config_set('setting', "keyboardmain", $keyboardmain);
-} elseif (is_array($keyboard_check) && !str_contains(json_encode($keyboard_check), 'text_buy_panel')) {
-    $keyboard_check['keyboard'][] = [['text' => 'text_buy_panel']];
-    config_set('setting', 'keyboardmain', json_encode($keyboard_check, JSON_UNESCAPED_UNICODE));
-}
-
 if (intval($from_id) == 0)
     return;
 $lockWait = isset($update['pre_checkout_query']) || isset($update['message']['successful_payment']) ? 10 : 0;

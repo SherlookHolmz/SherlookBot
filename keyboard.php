@@ -112,6 +112,9 @@ if ($setting['inlinebtnmain'] == "oninline" && !empty($keyboardRows)) {
             if ($keyboard['text'] == "text_requestagent") {
                 $trace_keyboard[$key][$keyboard_key]['callback_data'] = "requestagent";
             }
+            if ($keyboard['text'] == "text_buy_panel") {
+                $trace_keyboard[$key][$keyboard_key]['callback_data'] = "buy_panel";
+            }
         }
     }
     if ($admin_idss != 0) {
