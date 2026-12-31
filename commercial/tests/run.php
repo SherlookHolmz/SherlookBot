@@ -34,6 +34,15 @@ try {
         $order = (new \Sherlook\Commercial\Orders($ordersPath))->create($catalog, 'panel-basic', 2);
         check($order['total'] === 250000);
         check(json_decode(trim(file_get_contents($ordersPath)), true)['id'] === $order['id']);
+        $orders = new \Sherlook\Commercial\Orders($ordersPath);
+        check(count($orders->all()) === 1);
+        check($orders->changeStatus($order['id'], 'completed')['status'] === 'completed');
+        check($orders->all()[$order['id']]['status'] === 'completed');
+        try {
+            $orders->changeStatus($order['id'], 'cancelled');
+            throw new RuntimeException('Expected closed order');
+        } catch (InvalidArgumentException $expected) {
+        }
     } finally {
         if (is_file($ordersPath)) {
             unlink($ordersPath);
