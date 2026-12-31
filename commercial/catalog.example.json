@@ -1,0 +1,12 @@
+{
+  "currency": "TOMAN",
+  "products": [
+    {
+      "id": "panel-basic",
+      "title": "پنل پایه",
+      "category": "پنل",
+      "price": 100000,
+      "published": false
+    }
+  ]
+}
