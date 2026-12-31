@@ -1305,7 +1305,11 @@ function DirectPayment($order_id, $image = 'images.jpg')
             $expiresAt = time() + $durationSeconds;
             $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'fulfilled', remote_admin_id = ?, expires_at = ?, fulfilled_at = NOW() WHERE payment_order_id = ?")->execute([$remoteId, $expiresAt, $order_id]);
             $panelPassword = sherlockPanelPasswordDecrypt($panelOrder['encrypted_password']);
-            sendmessage($panelOrder['user_id'], "ادمین محدود پنل ساخته شد.\nنام کاربری: <code>" . htmlspecialchars($panelOrder['panel_username'], ENT_QUOTES, 'UTF-8') . "</code>\nرمز: <code>" . htmlspecialchars($panelPassword, ENT_QUOTES, 'UTF-8') . "</code>\nانقضا: " . date('Y-m-d H:i', $expiresAt), $keyboard, 'HTML');
+            $panelAddress = sherlockPasarGuardPanelAddress();
+            $deliveryText = "ادمین محدود پنل ساخته شد.\nنام کاربری: <code>" . htmlspecialchars($panelOrder['panel_username'], ENT_QUOTES, 'UTF-8') . "</code>\nرمز: <code>" . htmlspecialchars($panelPassword, ENT_QUOTES, 'UTF-8') . "</code>";
+            if ($panelAddress !== '') $deliveryText .= "\nآدرس ورود: <a href=\"" . htmlspecialchars($panelAddress, ENT_QUOTES, 'UTF-8') . "\">باز کردن پنل</a>";
+            $deliveryText .= "\nانقضا: " . date('Y-m-d H:i', $expiresAt);
+            sendmessage($panelOrder['user_id'], $deliveryText, $keyboard, 'HTML');
         } catch (Throwable $e) {
             $failed = $pdo->prepare("UPDATE sherlock_panel_orders SET status = 'failed' WHERE payment_order_id = ? AND status = 'provisioning'");
             $failed->execute([$order_id]);

@@ -73,6 +73,17 @@ function sherlockPasarGuardRequest(string $method, string $path, ?array $payload
     return is_array($decoded) ? $decoded : [];
 }
 
+function sherlockPasarGuardPanelAddress(): string
+{
+    $base = rtrim(trim((string) config_get('shop', 'panel_sale_api_url', '')), '/');
+    if (preg_match('~/api$~i', $base)) $base = substr($base, 0, -4);
+    $parts = parse_url($base);
+    if (!filter_var($base, FILTER_VALIDATE_URL) || !is_array($parts) || strtolower((string) ($parts['scheme'] ?? '')) !== 'https' || empty($parts['host'])) {
+        return '';
+    }
+    return $base;
+}
+
 function sherlockPasarGuardCreateAdmin(string $username, string $password, int $trafficBytes, int $roleId): array
 {
     return sherlockPasarGuardRequest('POST', 'admin', [
