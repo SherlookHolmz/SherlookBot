@@ -53,10 +53,21 @@ try {
 } catch (Throwable $e) {
     $approvedPanelBuyer = false;
 }
+$affiliateRow = null;
+$buyPanelRow = null;
+foreach ($keyboardRows as $rowIndex => $row) {
+    foreach ($row as $item) {
+        if (($item['text'] ?? '') === 'text_affiliates') $affiliateRow = $rowIndex;
+        if (($item['text'] ?? '') === 'text_buy_panel') $buyPanelRow = $rowIndex;
+    }
+}
 if ($approvedPanelBuyer) {
-    $hasMyPanelsButton = false;
-    foreach ($keyboardRows as $row) foreach ($row as $item) if (($item['text'] ?? '') === 'text_my_panels') $hasMyPanelsButton = true;
-    if (!$hasMyPanelsButton) $keyboardRows[] = [['text' => 'text_my_panels']];
+    if ($affiliateRow !== null) $keyboardRows[$affiliateRow][] = ['text' => 'text_my_panels'];
+    else $keyboardRows[] = [['text' => 'text_my_panels']];
+} elseif ($affiliateRow !== null && $buyPanelRow !== null && $affiliateRow !== $buyPanelRow) {
+    $keyboardRows[$affiliateRow][] = ['text' => 'text_buy_panel'];
+    unset($keyboardRows[$buyPanelRow]);
+    $keyboardRows = array_values($keyboardRows);
 }
 
 $agentPanelAllowed = $users['agent'] != "f";
