@@ -1,0 +1,62 @@
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: sherlock
+      MYSQL_USER: sherlock
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Run the setup script first}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Run the setup script first}
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &app-env
+      DB_HOST: db
+      DB_NAME: sherlock
+      DB_USER: sherlock
+      DB_PASSWORD: ${DB_PASSWORD:?Run the setup script first}
+      BOT_TOKEN: ${BOT_TOKEN:?Run the setup script first}
+      ADMIN_ID: ${ADMIN_ID:?Run the setup script first}
+      APP_DOMAIN: ${APP_DOMAIN:?Run the setup script first}
+      BOT_USERNAME: ${BOT_USERNAME:?Run the setup script first}
+      PANEL_PASSWORD: ${PANEL_PASSWORD:?Run the setup script first}
+      TRUSTED_PROXY_CIDR: ${TRUSTED_PROXY_CIDR:-}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
+    volumes:
+      - storage:/var/www/html/storage
+      - agents:/var/www/html/vpnbot
+      - translations:/var/www/html/lang/override
+    healthcheck:
+      test: ["CMD", "php", "/var/www/html/docker/health.php"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+  jobs:
+    build: .
+    user: "www-data"
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment: *app-env
+    volumes:
+      - storage:/var/www/html/storage
+      - agents:/var/www/html/vpnbot
+      - translations:/var/www/html/lang/override
+    command: ["sh", "-c", "while true; do php /var/www/html/cronbot/run.php; sleep 60; done"]
+volumes:
+  database:
+  storage:
+  agents:
+  translations:

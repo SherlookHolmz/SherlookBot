@@ -1,0 +1,33 @@
+name: Test Sherlock
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: sherlock-ci-${{ github.run_id }}
+      DB_PASSWORD: ci-database-password
+      DB_ROOT_PASSWORD: ci-root-password
+      BOT_TOKEN: "123456:CI_TEST_ONLY"
+      ADMIN_ID: "123456"
+      APP_DOMAIN: example.test
+      BOT_USERNAME: ci_test_bot
+      PANEL_PASSWORD: ci-panel-password-123
+      HTTP_PORT: "18080"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start database and web
+        run: docker compose up -d --build --wait db web
+      - name: Run smoke tests
+        run: docker compose exec -T web php tests/smoke.php
+      - name: Check PHP syntax
+        run: docker compose exec -T web sh -c 'find . -name "*.php" -not -path "./vendor/*" -print0 | xargs -0 -n 1 php -l'
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove isolated test environment
+        if: always()
+        run: docker compose down -v

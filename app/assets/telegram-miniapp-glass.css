@@ -1,0 +1,132 @@
+/* Sherlook Prism visual layer for the compiled Telegram Mini App. */
+
+@font-face {
+  font-family: "Estedad Sherlook";
+  src: url("./Estedad-FD-wght.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --sherlook-prism-ink: #e8f4f3;
+  --sherlook-prism-deep: #102a32;
+  --sherlook-prism-water: #62d7dc;
+  --sherlook-prism-violet: #a89afc;
+  --sherlook-prism-mint: #85e2bc;
+  --sherlook-prism-amber: #f0bc72;
+  --sherlook-prism-edge: rgb(208 246 248 / 24%);
+}
+
+html,
+body,
+button,
+input,
+textarea,
+select {
+  font-family: "Estedad Sherlook", "Estedad", sans-serif !important;
+}
+
+body {
+  color: var(--sherlook-prism-ink) !important;
+  background:
+    radial-gradient(ellipse at 82% -8%, rgb(100 202 211 / 18%), transparent 34rem),
+    radial-gradient(ellipse at 8% 30%, rgb(158 141 247 / 12%), transparent 30rem),
+    linear-gradient(132deg, #102a32 0%, #163640 46%, #152b39 100%) !important;
+}
+
+[class~="bg-card"],
+[class~="bg-white"],
+[class*="rounded-2xl"][class*="border"],
+[class*="rounded-3xl"][class*="border"] {
+  border-color: var(--sherlook-prism-edge) !important;
+  background: linear-gradient(132deg, rgb(220 246 247 / 14%), rgb(180 221 227 / 7%)) !important;
+  box-shadow: inset 0 1px 0 rgb(235 255 255 / 24%), 0 20px 52px rgb(3 18 27 / 21%);
+  backdrop-filter: blur(24px) saturate(155%);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+}
+
+button,
+[role="button"] {
+  min-height: 2.55rem;
+  padding-inline: 1rem;
+  border-radius: .82rem !important;
+  border: 1px solid rgb(208 246 248 / 27%) !important;
+  color: #e9f8f6 !important;
+  background: linear-gradient(128deg, rgb(77 157 166 / 25%), rgb(111 96 181 / 20%)) !important;
+  box-shadow: inset 0 1px 0 rgb(235 255 255 / 20%);
+  transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+button:not(:disabled):hover,
+[role="button"]:hover {
+  border-color: rgb(206 250 248 / 48%) !important;
+  background: linear-gradient(128deg, rgb(89 178 185 / 34%), rgb(133 117 208 / 28%)) !important;
+}
+
+button:active,
+[role="button"]:active {
+  transform: scale(.985);
+}
+
+button:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--sherlook-prism-water) !important;
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: .48;
+  filter: saturate(.4);
+  transform: none;
+}
+
+button.bg-primary,
+button[class~="bg-primary"],
+button[class*="bg-primary/"],
+a.bg-primary,
+a[class~="bg-primary"] {
+  border-color: rgb(237 232 255 / 54%) !important;
+  color: #14142a !important;
+  background: linear-gradient(112deg, #c0b5ff, #9b91f2 54%, #7ad8d8) !important;
+  box-shadow: 0 8px 24px rgb(128 119 235 / 22%), inset 0 1px 0 #ffffffa6;
+}
+
+button[class*="green"],
+button[class*="emerald"],
+button[class*="success"] {
+  color: #10322b !important;
+  border-color: rgb(202 255 239 / 48%) !important;
+  background: linear-gradient(112deg, #a5eccb, #5ac9bc) !important;
+  box-shadow: 0 7px 20px rgb(74 193 161 / 18%);
+}
+
+button[class*="orange"],
+button[class*="amber"],
+button[class*="warning"] {
+  color: #3a2813 !important;
+  background: linear-gradient(112deg, #f8d49d, #eab46b) !important;
+}
+
+button[class*="red"],
+button[class*="rose"],
+button[class*="danger"] {
+  color: #fff8f8 !important;
+  background: linear-gradient(112deg, #c85668, #e87b6d) !important;
+}
+
+button[class*="outline"],
+button[class*="secondary"],
+button[class*="ghost"] {
+  border-color: rgb(146 222 225 / 32%) !important;
+  color: #e6f4f3 !important;
+  background: linear-gradient(130deg, rgb(113 202 208 / 15%), rgb(185 175 255 / 8%)) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
