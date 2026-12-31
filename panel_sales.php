@@ -248,7 +248,7 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
             return true;
         }
         update('user', 'Processing_value_one', $m[2], 'id', $userId);
-        update('user', 'Processing_value_two', $m[1], 'id', $userId);
+        update('user', 'Processing_value_tow', $m[1], 'id', $userId);
         step('panel_access_reason', $userId);
         sendmessage($userId, $m[1] === 'approve' ? 'توضیحی که همراه تأیید برای کاربر فرستاده شود را بنویس:' : 'دلیل رد درخواست را برای کاربر بنویس:', null, 'HTML');
         return true;
@@ -256,7 +256,7 @@ function sherlockHandlePanelSale(PDO $pdo, string $userId, string $text, string 
     if ($step === 'panel_access_reason') {
         $admin = $pdo->prepare("SELECT rule FROM admin WHERE id_admin = ? LIMIT 1");
         $admin->execute([$userId]);
-        $decision = (string) ($user['Processing_value_two'] ?? '');
+        $decision = (string) ($user['Processing_value_tow'] ?? '');
         $requestId = (string) ($user['Processing_value_one'] ?? '');
         $note = trim($text);
         if ($admin->fetchColumn() !== 'administrator' || !in_array($decision, ['approve', 'reject'], true) || !preg_match('/^[a-f0-9]{32}$/D', $requestId)) {
